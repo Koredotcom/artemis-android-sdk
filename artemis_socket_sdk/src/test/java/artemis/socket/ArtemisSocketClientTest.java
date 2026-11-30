@@ -233,17 +233,27 @@ public class ArtemisSocketClientTest {
         h.client.invalidateHistoryLoads(); h.flushCallbacks();
         assertNull(h.history);
     }
-    @Test public void sessionCustomDataIsCopiedMergedSentAndClearedOnEnd() throws Exception {
+    @Test public void sessionCustomDataUpdatesAreAppliedToSubsequentMessagesAndCanBeReplaced() throws Exception {
         start(config()); h.ready();
         JsonObject nested = new JsonObject(); nested.addProperty("value", "before");
         JsonObject initial = new JsonObject(); initial.add("details", nested); initial.addProperty("stage", "first");
         h.client.updateCustomData(initial); nested.addProperty("value", "after");
+        h.client.sendMessage("first message");
+        JsonObject firstSent = h.lastFrame().getAsJsonObject("customData");
+        assertEquals("before", firstSent.getAsJsonObject("details").get("value").getAsString());
+        assertEquals("first", firstSent.get("stage").getAsString());
         JsonObject update = new JsonObject(); update.addProperty("stage", "second"); h.client.updateCustomData(update);
         JsonObject snapshot = h.client.getCustomData(); snapshot.addProperty("stage", "changed");
-        h.client.sendMessage("hello");
+        h.client.sendMessage("second message");
         JsonObject sent = h.lastFrame().getAsJsonObject("customData");
         assertEquals("before", sent.getAsJsonObject("details").get("value").getAsString());
         assertEquals("second", sent.get("stage").getAsString());
+        JsonObject replacement = new JsonObject(); replacement.addProperty("journey", "checkout");
+        h.client.setCustomData(replacement);
+        h.client.sendMessage("third message");
+        JsonObject replaced = h.lastFrame().getAsJsonObject("customData");
+        assertEquals(1, replaced.size());
+        assertEquals("checkout", replaced.get("journey").getAsString());
         h.client.endSession(); assertEquals(0, h.client.getCustomData().size());
     }
     @Test public void unsupportedHistoryDoesNotBreakConnection() throws Exception {

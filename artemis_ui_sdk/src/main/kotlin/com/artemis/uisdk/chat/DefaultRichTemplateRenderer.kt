@@ -8,8 +8,10 @@ import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.media.MediaPlayer
 import android.text.Html
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
+import android.text.style.URLSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -140,7 +142,7 @@ internal class DefaultRichTemplateRenderer(
                     imageRequest = { url, onLoaded ->
                         imageUrl(url)?.let { images.load(it, onLoaded) } ?: onLoaded(null)
                     },
-                    linkRequest = { url -> openUrl(context, url) },
+                    linkRequest = { url -> openUrl(context, message, url) },
                     action = { id, value, data, actionRenderId ->
                         if (owner.chatViewModel === owningModel && !owner.isClosed()) owner.submitAction(
                             message.messageId,
@@ -237,7 +239,7 @@ internal class DefaultRichTemplateRenderer(
 
                     "image" -> image(context, templateContainer, templatePayload.asJsonObject)
                     "deep_link" -> deepLink(context, message, templateContainer, templatePayload.asJsonObject)
-                    "html" -> html(context, templateContainer, templatePayload.asString)
+                    "html" -> html(context, message, templateContainer, templatePayload.asString)
                     "adaptive_card" -> {
                         val card = AdaptiveCardContracts.parse(templatePayload)
                         if (card == null) {
@@ -248,7 +250,7 @@ internal class DefaultRichTemplateRenderer(
                             val cardView = AdaptiveCardView(context)
                             cardView.bind(card, theme, used, { id, value, data ->
                                 if (!callbacks.isTemplateLocked(message, id, renderId)) callbacks.onAction(message, id, value, data, renderId)
-                            }, { url -> openUrl(context, url) }, {
+                            }, { url -> openUrl(context, message, url) }, {
                                 templateContainer.removeView(cardView)
                                 cardView.destroy()
                                 fallback(context, templateContainer, templateTitle, templatePayload)
@@ -270,7 +272,7 @@ internal class DefaultRichTemplateRenderer(
                         templatePayload.asJsonObject
                     )
 
-                    "file" -> file(context, templateContainer, templatePayload.asJsonObject)
+                    "file" -> file(context, message, templateContainer, templatePayload.asJsonObject)
                     "list" -> renderList(context, message, templateContainer, templatePayload.asJsonObject)
                     "kpi" -> kpi(context, templateContainer, templatePayload.asJsonObject)
                     "table" -> table(context, templateContainer, templatePayload.asJsonObject, message)
@@ -321,7 +323,7 @@ internal class DefaultRichTemplateRenderer(
         actions: JsonObject
     ) {
         val controls = TemplateControlsView(context, message, actions, false, theme,
-            handle?.presentation?.value?.strings ?: com.artemis.uisdk.ArtemisStrings(), callbacks, ::navigationUrl) { openActionUrl(context, it) }
+            handle?.presentation?.value?.strings ?: com.artemis.uisdk.ArtemisStrings(), callbacks, ::navigationUrl) { openActionUrl(context, message, it) }
         controls.getChildAt(0)?.let { first ->
             (first.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
                 params.topMargin += context.densityIndependentPixelsToPixels(8)
@@ -353,7 +355,7 @@ internal class DefaultRichTemplateRenderer(
         }
         actionButtonView.setOnClickListener {
             val link = navigationUrl(url)
-            if (link != null) openActionUrl(context, link)
+            if (link != null) openActionUrl(context, message, link)
             else if (onClick != null) onClick()
             else {
                 actionButtonView.isEnabled = false
@@ -443,7 +445,7 @@ internal class DefaultRichTemplateRenderer(
             if (buttonGroup.childCount > 0) body.addView(buttonGroup)
             carouselCardLayout.addView(body)
             card.readString("default_action_url")?.let { actionUrl ->
-                carouselCardLayout.setOnClickListener { openUrl(context, actionUrl) }
+                carouselCardLayout.setOnClickListener { openUrl(context, message, actionUrl) }
             }
             strip.addView(
                 carouselCardLayout,
@@ -497,13 +499,18 @@ internal class DefaultRichTemplateRenderer(
         }
     }
 
-    private fun html(context: Context, parent: LinearLayout, source: String) {
+    private fun html(context: Context, message: ChatMessage, parent: LinearLayout, source: String) {
         val sanitized = source.replace(Regex("(?is)<(script|style|iframe|object|embed)\\b[^>]*>.*?</\\1\\s*>"), "")
         val styled = android.text.SpannableStringBuilder(Html.fromHtml(sanitized, Html.FROM_HTML_MODE_COMPACT))
         styled.getSpans(0, styled.length, android.text.style.URLSpan::class.java).forEach { span ->
             val start = styled.getSpanStart(span); val end = styled.getSpanEnd(span)
             styled.removeSpan(span)
-            navigationUrl(span.url)?.let { url -> styled.setSpan(android.text.style.URLSpan(url), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            navigationUrl(span.url)?.let { url ->
+                val routedSpan = if (isWebUrl(url) && routesLinksToHost()) object : URLSpan(url) {
+                    override fun onClick(widget: View) { callbacks.onNavigationRequested(message, url) }
+                } else URLSpan(url)
+                styled.setSpan(routedSpan, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         parent.addView(TextView(context).apply {
             text = styled; textSize = 14f; setTextColor(context.artemisColor(theme, R.color.artemis_text))
@@ -669,7 +676,7 @@ internal class DefaultRichTemplateRenderer(
         })
     }
 
-    private fun file(context: Context, parent: LinearLayout, data: JsonObject) {
+    private fun file(context: Context, message: ChatMessage, parent: LinearLayout, data: JsonObject) {
         val fileName = data.readString("filename")?.takeIf(String::isNotBlank) ?: "File"
         val fileUrl = navigationUrl(data.string("url"))?.takeIf { safeUrl(it) }
         val fileCard = LinearLayout(context).apply {
@@ -709,7 +716,7 @@ internal class DefaultRichTemplateRenderer(
                     androidx.core.graphics.ColorUtils.blendARGB(context.artemisColor(theme, R.color.artemis_background), color(theme.primary, context.artemisColor(theme, R.color.artemis_primary)), .1f)
                 )
             }
-            setOnClickListener { fileUrl?.let { openUrl(context, it) } }
+            setOnClickListener { fileUrl?.let { openUrl(context, message, it) } }
         }
         fileCard.addView(download)
         parent.addView(fileCard, LinearLayout.LayoutParams(-1, -2))
@@ -777,10 +784,7 @@ internal class DefaultRichTemplateRenderer(
                     selectableRows.forEach { row -> row.isEnabled = false; row.alpha = .5f }
                 }
             } else if (actionUrl != null) listItemView.setOnClickListener {
-                openUrl(
-                    context,
-                    actionUrl
-                )
+                openUrl(context, message, actionUrl)
             }
             listItemView.foreground = android.util.TypedValue().let { value ->
                 if ((actionId != null || actionUrl != null) && context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true))
@@ -879,7 +883,9 @@ internal class DefaultRichTemplateRenderer(
                     }
                 cellValues.forEachIndexed { columnIndex, cellValue ->
                     val tableCell = TextView(context).apply {
-                        text = if (isHeaderRow) cellValue.uppercase(java.util.Locale.getDefault()) else if (data.flag("markdown_cells")) parseMarkdown(context, cellValue) else cellValue
+                        text = if (isHeaderRow) cellValue.uppercase(java.util.Locale.getDefault()) else if (data.flag("markdown_cells")) {
+                            message?.let { routeMarkdownLinks(it, parseMarkdown(context, cellValue)) } ?: parseMarkdown(context, cellValue)
+                        } else cellValue
                         movementMethod = if (data.flag("markdown_cells")) LinkMovementMethod.getInstance() else null
                         gravity = when (columns[columnIndex].string("align")) { "right" -> Gravity.RIGHT; "center" -> Gravity.CENTER; else -> Gravity.LEFT }
                         textSize = if (isHeaderRow) 11f else 12f
@@ -968,7 +974,7 @@ internal class DefaultRichTemplateRenderer(
         data: JsonObject
     ) {
         parent.addView(TemplateControlsView(context, message, data, true, theme,
-            handle?.presentation?.value?.strings ?: com.artemis.uisdk.ArtemisStrings(), callbacks, ::navigationUrl) { openActionUrl(context, it) })
+            handle?.presentation?.value?.strings ?: com.artemis.uisdk.ArtemisStrings(), callbacks, ::navigationUrl) { openActionUrl(context, message, it) })
     }
 
     private fun progress(context: Context, parent: LinearLayout, data: JsonObject) {
@@ -1227,8 +1233,9 @@ internal class DefaultRichTemplateRenderer(
         }
     }
 
-    private fun openActionUrl(context: Context, url: String) {
+    private fun openActionUrl(context: Context, message: ChatMessage, url: String) {
         val resolved = navigationUrl(url) ?: return
+        if (isWebUrl(resolved) && requestHostNavigation(message, resolved)) return
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, resolved.toUri()))
         } catch (_: ActivityNotFoundException) {
@@ -1277,8 +1284,11 @@ internal class DefaultRichTemplateRenderer(
                 contentDescription = element.title
                 setOnClickListener {
                     // Internal: hand the raw route to the host app (the chat minimizes). External: system browser.
-                    if (element.navigation == TemplateContracts.DeepLinkNavigation.INTERNAL) callbacks.onInternalDeepLink(message, resolved, element.title)
-                    else openUrl(context, resolved)
+                    if (element.navigation == TemplateContracts.DeepLinkNavigation.INTERNAL) {
+                        if (!requestHostNavigation(message, resolved, element.title, isInternal = true)) {
+                            callbacks.onInternalDeepLink(message, resolved, element.title)
+                        }
+                    } else openUrl(context, message, resolved, element.title)
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(if (index == 0 && template.text == null) 0 else if (index == 0) 12 else 10)
@@ -1287,11 +1297,46 @@ internal class DefaultRichTemplateRenderer(
         parent.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
-    private fun openUrl(context: Context, url: String) {
+    private fun openUrl(context: Context, message: ChatMessage, url: String, title: String? = null) {
         val resolved = navigationUrl(url)?.takeIf { safeUrl(it) } ?: return
+        if (requestHostNavigation(message, resolved, title)) return
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, resolved.toUri()))
         } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    private fun routesLinksToHost() = handle?.config?.navigation?.routeLinksToHost == true
+
+    private fun requestHostNavigation(
+        message: ChatMessage,
+        url: String,
+        title: String? = null,
+        isInternal: Boolean = false,
+    ): Boolean {
+        if (!routesLinksToHost()) return false
+        callbacks.onNavigationRequested(message, url, title, isInternal)
+        return true
+    }
+
+    private fun isWebUrl(url: String) = runCatching { URI(url).scheme?.lowercase() in setOf("http", "https") }.getOrDefault(false)
+
+    private fun routeMarkdownLinks(message: ChatMessage, text: CharSequence): CharSequence {
+        if (!routesLinksToHost() || text !is Spanned || text.isEmpty()) return text
+        val spans = text.getSpans(0, text.length, URLSpan::class.java).mapNotNull { span ->
+            val resolved = navigationUrl(span.url)?.takeIf(::safeUrl) ?: return@mapNotNull null
+            Triple(span, resolved, text.getSpanFlags(span))
+        }
+        if (spans.isEmpty()) return text
+        return SpannableStringBuilder(text).apply {
+            spans.forEach { (span, url, flags) ->
+                val start = getSpanStart(span)
+                val end = getSpanEnd(span)
+                removeSpan(span)
+                setSpan(object : URLSpan(url) {
+                    override fun onClick(widget: View) { callbacks.onNavigationRequested(message, url) }
+                }, start, end, flags)
+            }
         }
     }
 
@@ -1417,7 +1462,13 @@ internal class DefaultRichTemplateRenderer(
     }
     private fun renderMarkdown(context: Context, parent: LinearLayout, text: String, message: ChatMessage? = null) {
         val lines = expandMarkdownReferences(text).replace("\r\n", "\n").split('\n'); val prose = StringBuilder(); var index = 0; var fence: String? = null
-        fun flush() { if (prose.isNotBlank()) addText(context, parent, parseMarkdown(context, prose.toString())); prose.setLength(0) }
+        fun flush() {
+            if (prose.isNotBlank()) {
+                val parsed = parseMarkdown(context, prose.toString())
+                addText(context, parent, message?.let { routeMarkdownLinks(it, parsed) } ?: parsed)
+            }
+            prose.setLength(0)
+        }
         while (index < lines.size) {
             val line = lines[index]
             val marker = Regex("^ {0,3}(`{3,}|~{3,}).*$").find(line)?.groupValues?.get(1)

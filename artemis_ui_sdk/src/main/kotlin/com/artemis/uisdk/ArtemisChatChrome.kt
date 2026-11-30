@@ -10,6 +10,8 @@ data class ArtemisChatHeaderContext(
     val title: String,
     val onMinimize: () -> Unit,
     val onClose: () -> Unit,
+    /** Whether a host-provided header should show its minimize control. */
+    val showMinimizeButton: Boolean = true,
 )
 
 /** Creates an unattached native view to replace the SDK chat header. */

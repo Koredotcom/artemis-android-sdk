@@ -145,6 +145,15 @@ public final class ArtemisSocketClient {
     /** Merge session-scoped custom data into future outgoing message frames. */
     public synchronized void updateCustomData(JsonObject data) {
         if (data == null) throw new IllegalArgumentException("custom data is required");
+        mergeCustomData(data);
+    }
+    /** Replace session-scoped custom data attached to future outgoing message frames. */
+    public synchronized void setCustomData(JsonObject data) {
+        if (data == null) throw new IllegalArgumentException("custom data is required");
+        for (String key : new ArrayList<>(customData.keySet())) customData.remove(key);
+        mergeCustomData(data);
+    }
+    private void mergeCustomData(JsonObject data) {
         for (Map.Entry<String, JsonElement> entry : data.entrySet()) customData.add(entry.getKey(), entry.getValue().deepCopy());
     }
     public synchronized JsonObject getCustomData() { return customData.deepCopy(); }

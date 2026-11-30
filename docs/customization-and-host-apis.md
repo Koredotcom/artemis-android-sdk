@@ -6,7 +6,7 @@ This guide describes the SDK's presentation options and host extension APIs. Run
 
 Existing integrations require no new configuration. Attachment upload visibility still requires all three: the host attachment feature, branding `theme.attachmentButtonEnabled`, and `attachment:write`. The five-file limit and 40dp composer buttons/input minimum height remain in effect.
 
-History retrieval can be bounded with `history = ArtemisHistoryConfig(pageSize = 100, maxPages = 20)` on `ArtemisUIConfig`, or YAML `chat.history_page_size` and `chat.max_history_pages`. `handle.clearHistory()` clears only the local transcript and invalidates any outstanding history response; it does not delete server history. The handle's `updateCustomData`, `getCustomData`, and `clearCustomData` manage session-scoped values attached to subsequent user messages. Explicitly ending the session clears those values.
+History retrieval can be bounded with `history = ArtemisHistoryConfig(pageSize = 100, maxPages = 20)` on `ArtemisUIConfig`, or YAML `chat.history_page_size` and `chat.max_history_pages`. `handle.clearHistory()` clears only the local transcript and invalidates any outstanding history response; it does not delete server history. `updateCustomData` merges session values, while `setCustomData` replaces them; non-empty custom data is attached to subsequent user-message frames. Changes made during a conversation affect future messages only. Explicitly ending the session clears those values.
 
 Every new session sends the device time zone as `sessionMetadata.interactionContext.timezone` on SDK init and the WebSocket ticket, matching the Web SDK. Set `ArtemisConnectionConfig.languageDetection = true` (YAML `connection.language_detection`) to also send the device language and locale (`interactionContext.language` / `locale`, `languageSource: "navigator"`). It is off by default, as on Web. Values in your own `sessionMetadata` win over the detected ones, key by key inside `interactionContext`.
 
@@ -22,10 +22,14 @@ When Android removes the app task from Recents, the SDK ends each active Runtime
 | Welcome message and per-chat identity | `ArtemisUIConfig.welcomeMessage`, `ChatOptions.runtimeUserContext` |
 | “Answered by AI” message attribution | `ArtemisFeatureConfig.showAnsweredByAI` |
 | Phone numbers in message text | `ArtemisFeatureConfig.linkifyPhoneNumbers` or YAML `features.linkify_phone_numbers` |
+| Minimize control | `ArtemisFeatureConfig.showMinimizeButton` or YAML `features.show_minimize_button` |
+| Host-owned link routing | `ArtemisNavigationConfig.routeLinksToHost` or YAML `navigation.route_links_to_host` |
 
 The “Answered by AI” label is opt-in (`false` by default). When enabled, it appears below completed assistant messages (hidden while a response is streaming) and is omitted for messages marked as integration/human-agent content. Localize its label with the `artemis_answered_by_ai` string override.
 
 Phone-number linkification is enabled by default for user and assistant message text, matching XO behavior. Set `linkifyPhoneNumbers = false` or YAML `features.linkify_phone_numbers: false` to disable it. Tapping a recognized number opens the device dialer; the SDK does not place calls directly.
+
+Text in both user and assistant message bubbles supports long-press selection and Android's Copy action. Markdown links remain tappable. Template action buttons use a single tap across the button's full view bounds; submitted actions are locked to prevent duplicate taps while they are pending.
 
 ## Runtime branding
 
@@ -45,10 +49,10 @@ Supported Web SDK fields:
 | Numeric `theme.messageBubbleRadius` (0–32) | Message bubble radius in dp |
 | `theme.messageTimestampPosition` (`above` / `below`; default `below`) | Places each timestamp relative to its message bubble |
 | `theme.messageTimestampTimeFormat` (`12h` / `24h`; default locale format) | Selects the timestamp clock format |
-| `theme.messageTimestampDateFormat` (`locale`, `mm-dd-yy`, `dd-mm-yy`, `mmm-dd-yyyy`) | Selects the date shown with each timestamp |
+| `theme.messageTimestampDateFormat` (`locale`, `mm-dd-yy`, `dd-mm-yy`, `mmm-dd-yyyy`) | Selects the date shown with each timestamp; a host override wins |
 | `placeholderText`, `connectingStatusText` | Input hint and connecting label |
 
-A valid runtime branding value overrides the host theme. Missing, null, malformed, or unsupported branding values use the host setting, then native defaults. Timestamp format falls back to the configured locale (device locale when the host has not set one), and position falls back to below the bubble. Runtime config removal clears the previous runtime overlay. Identical refresh branding does not invalidate templates. Launcher styling, CSS fonts/images, density and Web-specific radius presets are not interpreted as Android layout instructions. Light/dark mode remains an initialization setting.
+A valid runtime branding value overrides the host theme for supported branding fields. Missing, null, malformed, or unsupported values use the host setting, then native defaults. A host `messageTimestampDateFormat` always wins over Runtime's date format; without a host override, the timestamp date uses Runtime's configured format or the configured locale. Position falls back to below the bubble. Runtime config removal clears the previous runtime overlay. Identical refresh branding does not invalidate templates. Launcher styling, CSS fonts/images, density and Web-specific radius presets are not interpreted as Android layout instructions. Light/dark mode remains an initialization setting.
 
 Runtime `widgetConfig.welcomeMessage` is shown in the empty conversation state and takes precedence over the optional host `ArtemisUIConfig.welcomeMessage`. The host value can be supplied in YAML as `chat.welcome_message`.
 
@@ -58,6 +62,8 @@ Host theme updates use the same fields through `ArtemisThemeConfig`:
 // Run UI commands on the main thread. Runtime branding retains precedence.
 handle.updateTheme(config.theme.copy(primary = "#14532D", assistantName = "Support"))
 ```
+
+Set `ArtemisThemeConfig(messageTimestampDateFormat = "dd MMM yyyy")` to make the host's date pattern take precedence over Runtime's `theme.messageTimestampDateFormat`. The host field accepts `locale`, the SDK aliases above, or a Java `SimpleDateFormat` pattern such as `yyyy-MM-dd` or `dd/MM/yyyy`. The selected pattern updates existing message timestamps when `updateTheme` is called.
 
 Host fonts and text styling are configured separately from colors. Supply a bundled `Typeface` or Android system family, an optional monospace face, a text-size scale, and an optional callback for per-`TextView` styling. The callback runs on the main thread after SDK styling, for SDK and custom-rendered text views.
 
@@ -160,7 +166,7 @@ handle.showChat(activity, ChatOptions(
 ))
 ```
 
-The header context provides the current title and minimize/close actions. The footer context provides the SDK-owned `EditText` (preserving draft and input behavior), an enabled `StateFlow<Boolean>`, the attachment preview view, and send/optional attach callbacks. Include the input in the returned hierarchy; include `attachmentPreview` when users need to see selected files. Collect `enabled` with the host lifecycle to keep custom controls in sync. Omit either builder to keep that SDK-provided view. `runtimeUserContext` uses the socket schema (`user_id` and `custom_attributes`) and overrides the connection context for this chat. The app module has a styled version in `CustomChatheaderFooter.kt`.
+The header context provides the current title, minimize/close actions, and `showMinimizeButton`. The built-in minimize icon is visible by default; set `ArtemisFeatureConfig(showMinimizeButton = false)` or YAML `features.show_minimize_button: false` to hide it. A custom header builder can use `header.showMinimizeButton` to omit its own minimize control. The footer context provides the SDK-owned `EditText` (preserving draft and input behavior), an enabled `StateFlow<Boolean>`, the attachment preview view, and send/optional attach callbacks. Include the input in the returned hierarchy; include `attachmentPreview` when users need to see selected files. Collect `enabled` with the host lifecycle to keep custom controls in sync. Omit either builder to keep that SDK-provided view. `runtimeUserContext` uses the socket schema (`user_id` and `custom_attributes`) and overrides the connection context for this chat. The app module has a styled version in `CustomChatheaderFooter.kt`.
 
 The default composer matches the Web SDK footer: one bordered pill with a 14dp outer margin, holding a transparent attach button (muted icon), a borderless input and a circular send button. The pill uses `composeBarBackgroundColor` (falling back to the background color), `borderColor`, and a corner radius of the theme border radius + 6 (22dp by default). The send button uses the header background color and is shown at 50% opacity while disabled. Buttons keep a 40dp touch target around their 30dp visible shape. A host `footerBuilder` still receives the input with its own bordered field.
 
@@ -246,9 +252,18 @@ The built-in `deep_link` template renders a bordered card with the payload `text
 - `external`: the `url` (absolute http(s), or relative to the connection endpoint) opens in the system browser.
 - `internal`: the SDK minimizes the chat (the session stays alive) and emits `ArtemisUiEvent.InternalDeepLink(url, title, messageId)` with the raw `url` from the payload, for example `/TermsAndCondition`. The SDK does not open it; route it to your own screen and call `showChat()` to bring the chat back.
 
+Set `ArtemisNavigationConfig(routeLinksToHost = true)` or YAML `navigation.route_links_to_host: true` to hand tapped HTTP(S) links and both internal/external `deep_link` rows to the host instead of opening a browser. The SDK minimizes the chat and emits `ArtemisUiEvent.NavigationRequested` through the normal `handle.addListener` callback. Internal URLs remain raw app routes; external URLs are validated absolute HTTP(S) URLs, including relative URLs resolved against the configured endpoint. This policy also covers Markdown/HTML links, action and list buttons with URLs, citations, and Contact Center links. It defaults to `false`, preserving current behavior.
+
 ```kotlin
+val config = ArtemisUIConfig(
+    connection = connection,
+    navigation = ArtemisNavigationConfig(routeLinksToHost = true),
+)
+val handle = ArtemisUI.initialize(context, config)
 handle.addListener { event ->
-    if (event is ArtemisUiEvent.InternalDeepLink) router.open(event.url)
+    if (event is ArtemisUiEvent.NavigationRequested) {
+        router.open(event.url)
+    }
 }
 ```
 
@@ -263,6 +278,8 @@ All commands below run on the main thread and require an open handle. A chat mus
 | `state` | Lifecycle-collectable `StateFlow<ChatUiState>` with detached message JSON, connection, transfer, upload progress and survey state |
 | `branding` / `brandingUpdates` | Current resolved appearance / `StateFlow` when it changes; existing sealed event variants stay unchanged |
 | `sendText(text, metadata)` | Existing text path; returns whether the transport accepted it locally |
+| `updateCustomData(data)` / `setCustomData(data)` | Merge or replace the session data attached to each future user message; both take effect during an active conversation |
+| `getCustomData()` / `clearCustomData()` | Read or clear the session data attached to future messages |
 | `sendComposedMessage(text)` | Existing composed text + ready attachments path; same five-file/policy checks |
 | `uploadAttachments(uris)` | Stage and upload host-picked URI files under existing policy |
 | `retryAttachment`, `cancelAttachmentUpload`, `removeAttachment` | Operate on a draft's `localId` |
@@ -272,3 +289,5 @@ All commands below run on the main thread and require an open handle. A chat mus
 | `endSession()`, `close()`, `showChat()`, `createChatFragment()` | Existing lifecycle controls |
 
 Host action and feedback APIs use the local message ID exposed by `state`; feedback resolves the server ID internally. Snapshot publication reuses unchanged message copies to avoid copying the entire transcript during each upload/stream update. Hosts should treat snapshots as read-only and collect with their lifecycle. `sendText`/`sendComposedMessage` success is local transport acceptance, not proof of server or human-agent delivery. Explicit sending/upload/download/retry commands still make their normal existing requests.
+
+Non-empty custom data is copied into every outgoing `chat_message` frame. `updateCustomData` merges keys and overwrites matching keys; `setCustomData` atomically replaces the snapshot, allowing the host to remove old values. Either method affects messages sent after the call and does not rewrite earlier messages. For example, call `handle.updateCustomData(data)` when account or journey state changes; the next user message carries the updated snapshot.

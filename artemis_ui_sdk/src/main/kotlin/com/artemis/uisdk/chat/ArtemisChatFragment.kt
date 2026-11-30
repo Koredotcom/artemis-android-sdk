@@ -215,6 +215,8 @@ class ArtemisChatFragment : Fragment() {
                     }
                 }
                 override fun onInternalDeepLink(message: ChatMessage, url: String, title: String) = openInternalDeepLink(message, url, title)
+                override fun onNavigationRequested(message: ChatMessage, url: String, title: String?, isInternal: Boolean) =
+                    openHostNavigation(message, url, title, isInternal)
                 override fun isTemplateLocked(message: ChatMessage, actionIdentifier: String, renderId: String?) = artemisChatViewModel.isTemplateActionLocked(message.messageId, actionIdentifier, renderId)
                 override fun templateDraft(message: ChatMessage, renderId: String?, scope: String, signature: com.google.gson.JsonObject) = artemisChatViewModel.templateDraft(message, renderId, scope, signature)
                 override fun onTemplateDraft(message: ChatMessage, renderId: String?, scope: String, signature: com.google.gson.JsonObject, values: Map<String, String>) = artemisChatViewModel.updateTemplateDraft(message, renderId, scope, signature, values)
@@ -252,6 +254,7 @@ class ArtemisChatFragment : Fragment() {
         val parent = current.parent as? ViewGroup ?: return
         val replacement = builder.build(requireContext(), ArtemisChatHeaderContext(
             title = title,
+            showMinimizeButton = artemisUiHandle.config.features.showMinimizeButton,
             onMinimize = {
                 wasMinimized = true
                 artemisUiHandle.minimizeChat()
@@ -508,6 +511,8 @@ class ArtemisChatFragment : Fragment() {
                     imageTintList = android.content.res.ColorStateList.valueOf(headerText); contentDescription = label(text)
                 }
             }
+            header.findViewById<View>(R.id.artemis_minimize).visibility =
+                if (artemisUiHandle.config.features.showMinimizeButton) View.VISIBLE else View.GONE
         }
         val border = color(theme.border, requireContext().getColor(R.color.artemis_border))
         val widgetBackground = color(theme.background, requireContext().getColor(R.color.artemis_background))
@@ -617,6 +622,19 @@ class ArtemisChatFragment : Fragment() {
         artemisUiHandle.minimizeChat()
         dismissChat()
         artemisUiHandle.emit(ArtemisUiEvent.InternalDeepLink(url, title, message.serverMessageId ?: message.messageId))
+    }
+
+    private fun openHostNavigation(message: ChatMessage, url: String, title: String?, isInternal: Boolean) {
+        if (wasMinimized || artemisUiHandle.isClosed()) return
+        wasMinimized = true
+        artemisUiHandle.minimizeChat()
+        dismissChat()
+        artemisUiHandle.emit(ArtemisUiEvent.NavigationRequested(
+            url = url,
+            messageId = message.serverMessageId ?: message.messageId,
+            title = title,
+            isInternal = isInternal,
+        ))
     }
 
     private fun dismissChat() {

@@ -97,18 +97,34 @@ internal enum class ArtemisTimestampPosition { ABOVE, BELOW }
 
 internal enum class ArtemisTimestampTimeFormat { LOCALE, TWELVE_HOUR, TWENTY_FOUR_HOUR }
 
-internal enum class ArtemisTimestampDateFormat { LOCALE, MONTH_DAY_YEAR, DAY_MONTH_YEAR, NAMED_MONTH_DAY_YEAR }
+internal enum class ArtemisTimestampDateFormat { LOCALE, MONTH_DAY_YEAR, DAY_MONTH_YEAR, NAMED_MONTH_DAY_YEAR, CUSTOM }
 
 internal data class ArtemisMessageTimestampSettings(
     val position: ArtemisTimestampPosition = ArtemisTimestampPosition.BELOW,
     val timeFormat: ArtemisTimestampTimeFormat = ArtemisTimestampTimeFormat.LOCALE,
     val dateFormat: ArtemisTimestampDateFormat = ArtemisTimestampDateFormat.LOCALE,
+    val datePattern: String? = null,
 )
 
-internal fun resolveMessageTimestampSettings(widget: JsonObject?): ArtemisMessageTimestampSettings {
-    val theme = widget?.get("theme")?.takeIf { it.isJsonObject }?.asJsonObject ?: return ArtemisMessageTimestampSettings()
-    fun string(key: String) = theme.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
-        ?.asString?.trim()?.lowercase(Locale.ROOT)
+internal fun resolveMessageTimestampSettings(
+    widget: JsonObject?,
+    hostDateFormat: String? = null,
+): ArtemisMessageTimestampSettings {
+    val theme = widget?.get("theme")?.takeIf { it.isJsonObject }?.asJsonObject
+    fun rawString(key: String) = theme?.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.trim()?.takeIf(String::isNotEmpty)
+    fun string(key: String) = rawString(key)?.lowercase(Locale.ROOT)
+    fun dateFormat(value: String?, allowCustomPattern: Boolean): Pair<ArtemisTimestampDateFormat, String?> = when (value?.lowercase(Locale.ROOT)) {
+        "mm-dd-yy" -> ArtemisTimestampDateFormat.MONTH_DAY_YEAR to null
+        "dd-mm-yy" -> ArtemisTimestampDateFormat.DAY_MONTH_YEAR to null
+        "mmm-dd-yyyy" -> ArtemisTimestampDateFormat.NAMED_MONTH_DAY_YEAR to null
+        "locale", null -> ArtemisTimestampDateFormat.LOCALE to null
+        else -> if (allowCustomPattern) ArtemisTimestampDateFormat.CUSTOM to value
+        else ArtemisTimestampDateFormat.LOCALE to null
+    }
+    val hostPattern = hostDateFormat?.trim()?.takeIf(String::isNotEmpty)
+    val selectedDateFormat = if (hostPattern != null) dateFormat(hostPattern, allowCustomPattern = true)
+    else dateFormat(rawString("messageTimestampDateFormat"), allowCustomPattern = false)
     return ArtemisMessageTimestampSettings(
         position = when (string("messageTimestampPosition")) {
             "above" -> ArtemisTimestampPosition.ABOVE
@@ -119,12 +135,8 @@ internal fun resolveMessageTimestampSettings(widget: JsonObject?): ArtemisMessag
             "24h" -> ArtemisTimestampTimeFormat.TWENTY_FOUR_HOUR
             else -> ArtemisTimestampTimeFormat.LOCALE
         },
-        dateFormat = when (string("messageTimestampDateFormat")) {
-            "mm-dd-yy" -> ArtemisTimestampDateFormat.MONTH_DAY_YEAR
-            "dd-mm-yy" -> ArtemisTimestampDateFormat.DAY_MONTH_YEAR
-            "mmm-dd-yyyy" -> ArtemisTimestampDateFormat.NAMED_MONTH_DAY_YEAR
-            else -> ArtemisTimestampDateFormat.LOCALE
-        },
+        dateFormat = selectedDateFormat.first,
+        datePattern = selectedDateFormat.second,
     )
 }
 
