@@ -65,7 +65,7 @@ class ArtemisUiHandle internal constructor(
         resolveBranding(hostTheme, null, config.welcomeMessage),
         config.strings,
         typography = hostTypography,
-        timestampSettings = resolveMessageTimestampSettings(null),
+        timestampSettings = resolveMessageTimestampSettings(null, config.theme.messageTimestampDateFormat),
         logoResolver = config.logoResolver,
     ))
     internal val presentation = mutablePresentation.asStateFlow()
@@ -146,7 +146,7 @@ class ArtemisUiHandle internal constructor(
     }
     private fun updateBranding() {
         val next = resolveBranding(hostTheme, runtimeWidget, config.welcomeMessage)
-        val nextTimestampSettings = resolveMessageTimestampSettings(runtimeWidget)
+        val nextTimestampSettings = resolveMessageTimestampSettings(runtimeWidget, hostTheme.messageTimestampDateFormat)
         if (branding == next && presentation.value.typography == hostTypography &&
             presentation.value.timestampSettings == nextTimestampSettings) return
         mutablePresentation.value = presentation.value.copy(
@@ -177,8 +177,10 @@ class ArtemisUiHandle internal constructor(
         checkMainThread(); return chatViewModel?.sendText(text, metadata?.deepCopy()) ?: false
     }
     @MainThread fun sendComposedMessage(text: String): Boolean { checkMainThread(); return chatViewModel?.sendComposedMessage(text) ?: false }
-    /** Session-scoped custom values attached to future user messages. */
+    /** Merge values into the session-scoped custom data attached to future user messages. */
     @MainThread fun updateCustomData(data: JsonObject) { checkMainThread(); chatViewModel?.updateCustomData(data.deepCopy()) }
+    /** Replace the session-scoped custom data attached to future user messages. */
+    @MainThread fun setCustomData(data: JsonObject) { checkMainThread(); chatViewModel?.setCustomData(data.deepCopy()) }
     @MainThread fun getCustomData(): JsonObject { checkMainThread(); return chatViewModel?.getCustomData() ?: JsonObject() }
     @MainThread fun clearCustomData() { checkMainThread(); chatViewModel?.clearCustomData() }
     /** Clear messages from the local transcript without deleting server history. */
@@ -490,5 +492,13 @@ sealed interface ArtemisUiEvent {
      * minimized right before this event, so the session stays alive and can be reopened.
      */
     data class InternalDeepLink(val url: String, val title: String, val messageId: String) : ArtemisUiEvent
+    /** A web link or deep link was handed to the host because `navigation.route_links_to_host` is enabled. */
+    data class NavigationRequested(
+        /** Raw internal route for internal deep links; otherwise an absolute HTTP(S) URL. */
+        val url: String,
+        val messageId: String,
+        val title: String? = null,
+        val isInternal: Boolean = false,
+    ) : ArtemisUiEvent
     data class Closed(val reason: String) : ArtemisUiEvent
 }

@@ -6,7 +6,10 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.method.LinkMovementMethod
+import android.text.style.URLSpan
 import android.text.util.Linkify
 import android.util.Patterns
 import android.view.Gravity
@@ -27,6 +30,7 @@ import com.artemis.uisdk.ArtemisThemeConfig
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.net.URI
 
 internal class ChatMessageAdapter(
     private val features: ArtemisFeatureConfig,
@@ -53,6 +57,8 @@ internal class ChatMessageAdapter(
         fun isTemplateLocked(message: ChatMessage, actionIdentifier: String, renderId: String?): Boolean = isLocked(message, actionIdentifier)
         /** A `deep_link` element with `navigation_type: internal` was tapped; the host app owns the route. */
         fun onInternalDeepLink(message: ChatMessage, url: String, title: String) = Unit
+        /** A validated link was tapped while host navigation is enabled. */
+        fun onNavigationRequested(message: ChatMessage, url: String, title: String? = null, isInternal: Boolean = false) = Unit
         fun templateDraft(message: ChatMessage, renderId: String?, scope: String, signature: com.google.gson.JsonObject): Map<String, String> = emptyMap()
         fun onTemplateDraft(message: ChatMessage, renderId: String?, scope: String, signature: com.google.gson.JsonObject, values: Map<String, String>) = Unit
         fun feedbackState(
@@ -134,6 +140,28 @@ internal class ChatMessageAdapter(
         presentationRevision++
         templateCache.clear()
         if (itemCount > 0) notifyItemRangeChanged(0, itemCount, "presentation")
+    }
+
+    private fun routeWebLinksToHost(message: ChatMessage, text: CharSequence): CharSequence {
+        if (handle?.config?.navigation?.routeLinksToHost != true || text !is Spanned || text.isEmpty()) return text
+        val endpoint = handle.config.connection.endpoint
+        val spans = text.getSpans(0, text.length, URLSpan::class.java).mapNotNull { span ->
+            val resolved = TemplateContracts.actionUrl(span.url, endpoint) ?: return@mapNotNull null
+            val scheme = runCatching { URI(resolved).scheme?.lowercase() }.getOrNull()
+            if (scheme !in setOf("http", "https")) return@mapNotNull null
+            Triple(span, resolved, text.getSpanFlags(span))
+        }
+        if (spans.isEmpty()) return text
+        return SpannableStringBuilder(text).apply {
+            spans.forEach { (span, url, flags) ->
+                val start = getSpanStart(span)
+                val end = getSpanEnd(span)
+                removeSpan(span)
+                setSpan(object : URLSpan(url) {
+                    override fun onClick(widget: View) { callbacks.onNavigationRequested(message, url) }
+                }, start, end, flags)
+            }
+        }
     }
 
     private var recyclerView: RecyclerView? = null
@@ -262,6 +290,7 @@ internal class ChatMessageAdapter(
                 Linkify.addLinks(this, Patterns.PHONE, "tel:")
             }
         } else renderedMessageText
+        val messageTextWithHostLinks = routeWebLinksToHost(message, linkedMessageText)
         val messageTextView = holder.textView
         messageTextView.apply {
             visibility = if (displayedMessageText.isBlank()) View.GONE else View.VISIBLE
@@ -276,7 +305,8 @@ internal class ChatMessageAdapter(
             )
             textSize = 14f
             setLineSpacing(0f, 1f)
-            text = linkedMessageText
+            text = messageTextWithHostLinks
+            setTextIsSelectable(true)
             movementMethod = if (markdownText || features.linkifyPhoneNumbers) LinkMovementMethod.getInstance() else null
             setLinkTextColor(
                 if (isUserMessage) currentTextColor else color(
@@ -341,6 +371,7 @@ internal class ChatMessageAdapter(
                 templates.renderRenderables(context, holder, message, templateContainer)
                 if (features.citations && message.role == MessageRole.ASSISTANT) message.citations.forEach { citation ->
                     val url = TemplateContracts.actionUrl(citation.url) ?: return@forEach
+                    val isWebUrl = runCatching { URI(url).scheme?.lowercase() in setOf("http", "https") }.getOrDefault(false)
                     templateContainer.addView(TextView(context).apply {
                         text = "[${citation.index}] ${citation.title}"
                         setTextColor(
@@ -351,6 +382,10 @@ internal class ChatMessageAdapter(
                         )
                         setPadding(4, 8, 4, 8)
                         setOnClickListener {
+                            if (handle?.config?.navigation?.routeLinksToHost == true && isWebUrl) {
+                                callbacks.onNavigationRequested(message, url, citation.title)
+                                return@setOnClickListener
+                            }
                             runCatching {
                                 context.startActivity(
                                     android.content.Intent(
@@ -407,6 +442,7 @@ internal class ChatMessageAdapter(
                 ArtemisTimestampDateFormat.MONTH_DAY_YEAR -> SimpleDateFormat("MM/dd/yy", locale).format(date)
                 ArtemisTimestampDateFormat.DAY_MONTH_YEAR -> SimpleDateFormat("dd/MM/yy", locale).format(date)
                 ArtemisTimestampDateFormat.NAMED_MONTH_DAY_YEAR -> SimpleDateFormat("MMM dd, yyyy", locale).format(date)
+                ArtemisTimestampDateFormat.CUSTOM -> SimpleDateFormat(timestampSettings.datePattern!!, locale).format(date)
             }
             val timeFormatter = when (timestampSettings.timeFormat) {
                 ArtemisTimestampTimeFormat.LOCALE -> DateFormat.getTimeInstance(DateFormat.SHORT, locale)

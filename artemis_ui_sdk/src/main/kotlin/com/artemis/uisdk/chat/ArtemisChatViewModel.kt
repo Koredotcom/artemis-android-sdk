@@ -111,6 +111,7 @@ class ArtemisChatViewModel internal constructor(
     }
 
     fun updateCustomData(data: JsonObject) { artemisSocketClient?.updateCustomData(data.deepCopy()) }
+    fun setCustomData(data: JsonObject) { artemisSocketClient?.setCustomData(data.deepCopy()) }
     fun getCustomData(): JsonObject = artemisSocketClient?.customData ?: JsonObject()
     fun clearCustomData() { artemisSocketClient?.clearCustomData() }
     /** Clear local presentation only; server history remains available on later reload. */

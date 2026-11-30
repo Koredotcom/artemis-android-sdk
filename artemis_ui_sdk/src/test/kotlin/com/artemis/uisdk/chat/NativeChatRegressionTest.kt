@@ -3,6 +3,7 @@ package com.artemis.uisdk.chat
 import android.content.Intent
 import android.widget.LinearLayout
 import android.widget.Button
+import android.widget.TextView
 import com.artemis.uisdk.*
 import com.google.gson.JsonParser
 import org.junit.Assert.*
@@ -81,6 +82,91 @@ class NativeChatRegressionTest {
         val hosted=ArtemisConfigLoader.fromMap(mapOf("connection" to mapOf("endpoint" to "https://runtime.example.com", "project_id" to "p", "bootstrap_token" to "bt")))
         assertEquals("bt",hosted.connection.bootstrapToken)
     }
+    @Test fun yamlCanConfigureHostNavigationAndMinimizeVisibility() {
+        val config = ArtemisConfigLoader.fromMap(mapOf(
+            "connection" to mapOf("endpoint" to "https://runtime.example.com", "project_id" to "p", "api_key" to "pk"),
+            "channel" to mapOf("channel_name" to "mobile"),
+            "navigation" to mapOf("route_links_to_host" to true),
+            "features" to mapOf("show_minimize_button" to false),
+            "theme" to mapOf("message_timestamp_date_format" to "yyyy-MM-dd"),
+        ))
+        assertTrue(config.navigation.routeLinksToHost)
+        assertFalse(config.features.showMinimizeButton)
+        assertEquals("yyyy-MM-dd", config.theme.messageTimestampDateFormat)
+    }
+    @Test fun hostDatePatternTakesPrecedenceOverRuntimeWidgetTheme() {
+        val handle = ArtemisUI.initialize(context, ArtemisUIConfig(
+            ArtemisConnectionConfig("https://runtime.example.com", "project", "pk", channelName = "mobile"),
+            theme = ArtemisThemeConfig(messageTimestampDateFormat = "dd MMM yyyy"),
+        ))
+        handle.applyRuntimeBranding(JsonParser.parseString("""{"widgetConfig":{"theme":{"messageTimestampDateFormat":"mm-dd-yy"}}}""").asJsonObject)
+        assertEquals("dd MMM yyyy", handle.presentation.value.timestampSettings.datePattern)
+        handle.close()
+    }
+    @Test fun routedDeepLinkAndWebLinkUseHostCallbackWithoutStartingBrowser() {
+        val handle = ArtemisUI.initialize(context, ArtemisUIConfig(
+            ArtemisConnectionConfig("https://runtime.example.com", "project", "pk", channelName = "mobile"),
+            navigation = ArtemisNavigationConfig(routeLinksToHost = true),
+        ))
+        val callbacks = Callbacks()
+        val renderer = DefaultRichTemplateRenderer(ArtemisFeatureConfig(), ArtemisThemeConfig(), callbacks, handle)
+        val parent = LinearLayout(context)
+        val message = ChatMessage("assistant", "assistant", MessageRole.ASSISTANT, "")
+        renderer.renderRich(context, ChatMessageAdapter.ChatMessageViewHolder(LinearLayout(context)), message, parent,
+            JsonParser.parseString("""{"deep_link":{"elements":[{"title":"Account","url":"/account","navigation_type":"internal"},{"title":"Help","url":"https://example.com/help","navigation_type":"external"}]}}""").asJsonObject)
+        descendants(parent).filterIsInstance<TextView>().single { it.text == "Account" }.performClick()
+        assertEquals("/account", callbacks.navigationUrl)
+        assertTrue(callbacks.navigationIsInternal)
+        descendants(parent).filterIsInstance<TextView>().single { it.text == "Help" }.performClick()
+        assertEquals("https://example.com/help", callbacks.navigationUrl)
+        assertFalse(callbacks.navigationIsInternal)
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity)
+        renderer.clearCaches(); handle.close()
+    }
+    @Test fun markdownLinksUseHostCallbackWhenRoutingIsEnabled() {
+        val handle = ArtemisUI.initialize(context, ArtemisUIConfig(
+            ArtemisConnectionConfig("https://runtime.example.com", "project", "pk", channelName = "mobile"),
+            navigation = ArtemisNavigationConfig(routeLinksToHost = true),
+        ))
+        val callbacks = Callbacks()
+        val adapter = ChatMessageAdapter(ArtemisFeatureConfig(), ArtemisThemeConfig(), callbacks, handle)
+        val message = ChatMessage("assistant", "assistant", MessageRole.ASSISTANT, "[Help](https://example.com/help)")
+        adapter.submitList(listOf(message))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val holder = adapter.onCreateViewHolder(LinearLayout(context), 0)
+        adapter.onBindViewHolder(holder, 0)
+        val link = (holder.textView.text as android.text.Spanned)
+            .getSpans(0, holder.textView.text.length, android.text.style.URLSpan::class.java).single()
+        link.onClick(holder.textView)
+        assertEquals("https://example.com/help", callbacks.navigationUrl)
+        assertFalse(callbacks.navigationIsInternal)
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity)
+        handle.close()
+    }
+    @Test fun messageBubbleTextRemainsSelectableWhenLinksAreEnabledOrDisabled() {
+        val messages = listOf(
+            ArtemisFeatureConfig(linkifyPhoneNumbers = true) to ChatMessage("user", "user", MessageRole.USER, "User text"),
+            ArtemisFeatureConfig(linkifyPhoneNumbers = false) to ChatMessage("assistant", "assistant", MessageRole.ASSISTANT, "Assistant text"),
+        )
+        messages.forEach { (features, message) ->
+            val adapter = ChatMessageAdapter(features, ArtemisThemeConfig(), Callbacks())
+            adapter.submitList(listOf(message))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val holder = adapter.onCreateViewHolder(LinearLayout(context), 0)
+            adapter.onBindViewHolder(holder, 0)
+            assertTrue("${message.role} bubble must support text selection", holder.textView.isTextSelectable)
+        }
+    }
+    @Test fun actionButtonSubmitsOnceFromASingleTap() {
+        val callbacks = Callbacks(); val parent = LinearLayout(context)
+        val renderer = DefaultRichTemplateRenderer(ArtemisFeatureConfig(), ArtemisThemeConfig(), callbacks)
+        val message = ChatMessage("assistant", "assistant", MessageRole.ASSISTANT, "")
+        renderer.renderActions(context, message, parent,
+            JsonParser.parseString("""{"elements":[{"type":"button","id":"confirm","label":"Confirm"}]}""").asJsonObject)
+        descendants(parent).filterIsInstance<Button>().single { it.text.toString() == "Confirm" }.performClick()
+        descendants(parent).filterIsInstance<Button>().single { it.text.toString() == "Confirm" }.performClick()
+        assertEquals(1, callbacks.actions)
+    }
     @Test fun optInSessionIdentitySurvivesHandleRecreationAndIsScoped() {
         fun persistent(channel:String)=ArtemisUI.initialize(context,ArtemisUIConfig(ArtemisConnectionConfig("https://runtime.example.com","project","pk",channelName=channel,clientSessionIdentifier=true)))
         val first=persistent("mobile");val id=first.clientSessionIdentifier;first.close()
@@ -92,8 +178,10 @@ class NativeChatRegressionTest {
     }
     private class Callbacks:ChatMessageAdapter.Callbacks {
         var actions=0;var value:String?=null
+        var navigationUrl:String?=null;var navigationIsInternal=false
         override fun onAction(message:ChatMessage,actionIdentifier:String,actionValue:String?,formData:Map<String,String>?,renderIdentifier:String?) { actions++;value=actionValue }
         override fun onFeedback(message:ChatMessage,feedbackType:String,rating:Int,feedbackText:String?) {}
+        override fun onNavigationRequested(message:ChatMessage,url:String,title:String?,isInternal:Boolean) { navigationUrl=url;navigationIsInternal=isInternal }
         override fun isLocked(message:ChatMessage,actionIdentifier:String)=false
     }
 }

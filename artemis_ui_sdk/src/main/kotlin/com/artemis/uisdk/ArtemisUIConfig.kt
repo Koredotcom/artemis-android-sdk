@@ -7,6 +7,8 @@ import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.FileNotFoundException
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Locale
 import com.google.gson.JsonObject
 import artemis.socket.ArtemisSocketConfiguration
 
@@ -53,6 +55,14 @@ data class ArtemisFeatureConfig @JvmOverloads constructor(
     val showAnsweredByAI: Boolean = false,
     /** Automatically make phone numbers in user and assistant messages tappable. */
     val linkifyPhoneNumbers: Boolean = true,
+    /** Show the minimize control in the SDK-provided chat header. */
+    val showMinimizeButton: Boolean = true,
+)
+
+/** Controls whether tapped web links are opened by Android or handed to the host app. */
+data class ArtemisNavigationConfig(
+    /** Emit [ArtemisUiEvent.NavigationRequested] and minimize the chat instead of opening a browser. */
+    val routeLinksToHost: Boolean = false,
 )
 
 /** Client-side policy supplements the Runtime's project policy; it never overrides a server rejection. */
@@ -109,7 +119,23 @@ data class ArtemisThemeConfig @JvmOverloads constructor(
     val assistantName: String? = null,
     val logoUrl: String? = null,
     val placeholderText: String? = null,
-)
+    /**
+     * Optional host-owned message date pattern. Accepts `locale`, the SDK aliases
+     * `mm-dd-yy`, `dd-mm-yy`, `mmm-dd-yyyy`, or a Java SimpleDateFormat pattern.
+     * When set, it takes precedence over the Runtime widget theme.
+     */
+    val messageTimestampDateFormat: String? = null,
+) {
+    init {
+        messageTimestampDateFormat?.let { format ->
+            require(format.isNotBlank()) { "theme.messageTimestampDateFormat cannot be blank" }
+            val alias = format.trim().lowercase(Locale.ROOT) in setOf("locale", "mm-dd-yy", "dd-mm-yy", "mmm-dd-yyyy")
+            require(alias || runCatching { SimpleDateFormat(format, Locale.ROOT) }.isSuccess) {
+                "theme.messageTimestampDateFormat must be a supported alias or SimpleDateFormat pattern"
+            }
+        }
+    }
+}
 
 data class ArtemisSessionConfig(
     val idleDisconnectTimeoutMs: Long = 0,
@@ -141,6 +167,7 @@ class ArtemisUIConfig @JvmOverloads constructor(
     val welcomeMessage: String? = null,
     val contactCenter: ArtemisContactCenterConfig = ArtemisContactCenterConfig(),
     val history: ArtemisHistoryConfig = ArtemisHistoryConfig(),
+    val navigation: ArtemisNavigationConfig = ArtemisNavigationConfig(),
 ) {
     init {
         val uri = runCatching { URI(connection.endpoint) }.getOrNull()
@@ -175,7 +202,7 @@ class ArtemisUIConfig @JvmOverloads constructor(
     }
 
     override fun toString() =
-        "ArtemisUIConfig(connection=$connection, reconnection=$reconnection, features=$features, theme=$theme, contactCenter=$contactCenter)"
+        "ArtemisUIConfig(connection=$connection, reconnection=$reconnection, features=$features, theme=$theme, contactCenter=$contactCenter, navigation=$navigation)"
 }
 
 /** Loads a safe YAML asset and recursively applies an optional environment override. */
@@ -270,6 +297,7 @@ object ArtemisConfigLoader {
                 authentication = features.readBoolean("enable_authentication", false),
                 showAnsweredByAI = features.readBoolean("show_answered_by_ai", false),
                 linkifyPhoneNumbers = features.readBoolean("linkify_phone_numbers", true),
+                showMinimizeButton = features.readBoolean("show_minimize_button", true),
             ),
             attachment = configurationRoot.nestedMap("attachments").let { options ->
                 ArtemisAttachmentConfig(
@@ -309,6 +337,11 @@ object ArtemisConfigLoader {
                 pageSize = chat.readInteger("history_page_size", 100),
                 maxPages = chat.readInteger("max_history_pages", 20),
             ),
+            navigation = configurationRoot.nestedMap("navigation").let { navigation ->
+                ArtemisNavigationConfig(
+                    routeLinksToHost = navigation.readBoolean("route_links_to_host", false),
+                )
+            },
             theme = ArtemisThemeConfig(
                 mode = if (theme.readBoolean(
                         "dark_mode",
@@ -335,6 +368,7 @@ object ArtemisConfigLoader {
                 assistantName = theme.readString("assistant_name"),
                 logoUrl = theme.readString("logo_url"),
                 placeholderText = theme.readString("placeholder_text"),
+                messageTimestampDateFormat = theme.readString("message_timestamp_date_format"),
             ),
         )
     }

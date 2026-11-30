@@ -48,6 +48,10 @@ internal class ContactCenterRenderer(
                     text = link.title; isAllCaps = false
                     setOnClickListener {
                         contactCenterUrl(link.url)?.let { url ->
+                            if (handle?.config?.navigation?.routeLinksToHost == true) {
+                                callbacks.onNavigationRequested(message, url, link.title)
+                                return@setOnClickListener
+                            }
                             runCatching {
                                 context.startActivity(
                                     Intent(
