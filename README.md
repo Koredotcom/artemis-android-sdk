@@ -46,10 +46,10 @@ Add JitPack to your host project's dependency repositories:
 maven { url = uri("https://jitpack.io") }
 ```
 
-The current JitPack release is `1.0.2`. Add the dependency:
+The current JitPack release is `1.0.3`. Add the dependency:
 
 ```groovy
-implementation 'com.github.Koredotcom:artemis-android-sdk:1.0.2'
+implementation 'com.github.Koredotcom:artemis-android-sdk:1.0.3'
 ```
 
 The UI and socket libraries are published together; the sample app is not a Maven artifact. The socket dependency is included transitively, so no separate socket dependency is required in the host app.
@@ -97,9 +97,33 @@ The provider runs on an SDK background thread. Do not reuse or cache tokens in i
 
 The YAML loader accepts `sdk_configurations.yaml` under the `artemis_ui_sdk` or `artemis_ui_plugin` root key. An optional environment override uses the sibling filename `sdk_configurations.<environment>.yaml` and recursively overrides the base configuration.
 
+## Host-configurable SDK features
+
+Configure the SDK through `ArtemisUIConfig` in Kotlin or `sdk_configurations.yaml` in the host app's assets. Runtime APIs are noted where values can change during an open conversation. The [customization and host API guide](docs/customization-and-host-apis.md) has complete examples.
+
+### Navigation and interaction
+
+- **Host-owned link routing:** Set `ArtemisNavigationConfig(routeLinksToHost = true)` or YAML `navigation.route_links_to_host: true`. Tapped web links and deep links are sent through the `ArtemisUiEvent.NavigationRequested` callback, and the SDK minimizes the chat instead of opening a browser.
+- **Selectable messages and action buttons:** User and assistant bubbles support long-press selection and Copy. Template action buttons submit on one tap across the full button view, and duplicate taps are locked while a submission is pending. These are built-in behaviors, not configuration flags.
+- **Custom user-message data:** Call `handle.updateCustomData(data)` to merge keys or `handle.setCustomData(data)` to replace the data snapshot. Updated data is attached to every subsequent user message; these runtime APIs have no YAML equivalent.
+
+### Appearance and localization
+
+- **Timestamp date format:** Set `ArtemisThemeConfig(messageTimestampDateFormat = "dd/MM/yyyy")` or YAML `theme.message_timestamp_date_format`. The host format takes precedence over Runtime branding and accepts `locale`, SDK aliases, or a Java `SimpleDateFormat` pattern.
+- **Optional minimize control:** Set `ArtemisFeatureConfig(showMinimizeButton = false)` or YAML `features.show_minimize_button: false`. It is visible by default.
+- **Strings and close prompt:** Use `ArtemisStrings(localeTag, overrides)` and `handle.updateStrings(...)`, or YAML `strings.locale` and `strings.overrides`. Close/minimize prompt keys include `artemis_close_or_minimize`, `artemis_minimize_action`, `artemis_close_action`, and `artemis_cancel`.
+- **Theme and typography:** `ArtemisThemeConfig` and `ArtemisTypographyConfig` control colors, light/dark mode, date presentation, and fonts. Use `ArtemisUIConfig.welcomeMessage` for the host welcome text and `logoResolver` for host-managed logos. YAML supports `theme.*`, `theme.font_family`, and `chat.welcome_message`.
+- **Custom UI:** Replace the header/footer with `ChatOptions.headerBuilder` / `footerBuilder`, and replace selected rich-content templates with `handle.registerTemplateRenderer(...)`. These use Kotlin host APIs; there is no YAML equivalent.
+
+### Feature and runtime configuration
+
+- **Feature switches:** `ArtemisFeatureConfig` controls Markdown, carousel, typing indicator, timestamps, history, activity updates, citations, attachments, Contact Center, advanced feedback, authentication, “Answered by AI,” phone-number links, and the minimize control. YAML uses `features.enable_markdown`, `enable_carousel`, `enable_history`, `enable_activity_updates`, `enable_citations`, `enable_attachments`, `enable_contact_center`, `enable_advanced_feedback`, `enable_authentication`, `show_answered_by_ai`, `linkify_phone_numbers`, and `show_minimize_button`; typing indicator is `chat.enable_typing_indicator`, and timestamps use the root `timestamps` setting.
+- **Connection and session:** `ArtemisConnectionConfig` supports device language detection; `ArtemisReconnectionConfig` sets retry behavior; `ArtemisSessionConfig` controls session lifecycle. YAML settings live under `connection.language_detection`, `websocket.reconnection.*`, and `session.*`.
+- **History, attachments, and Contact Center:** `ArtemisHistoryConfig` sets page and history limits; `ArtemisAttachmentConfig` sets maximum file size and allowed MIME types; `ArtemisContactCenterConfig` can override the media stack URL. YAML settings are `chat.history_page_size`, `chat.max_history_pages`, `attachments.max_file_size_bytes`, `attachments.allowed_mime_types`, and `contact_center.sip_stack_url`.
+
 ## Socket dependency status
 
-The sample builds against the local socket and UI modules together. The current release packages both artifacts at version `1.0.2`; use the aggregate dependency shown above in host apps.
+The sample builds against the local socket and UI modules together. The current release packages both artifacts at version `1.0.3`; use the aggregate dependency shown above in host apps.
 
 ## Build
 
@@ -111,7 +135,7 @@ The repository targets Android API 24+, compiles against API 36, and uses Java 1
 
 ## JitPack release
 
-`jitpack.yml` selects Java 17 and stages both `:artemis_socket_sdk` and `:artemis_ui_sdk`. The current published tag is `1.0.2`; JitPack supplies that tag through its `VERSION` environment variable so both artifacts share the release version. Local builds without `VERSION` still default to `ui-0.0.1`. The release includes AARs, dependency metadata, and sources JARs.
+`jitpack.yml` selects Java 17 and stages both `:artemis_socket_sdk` and `:artemis_ui_sdk`. The current published tag is `1.0.3`; JitPack supplies that tag through its `VERSION` environment variable so both artifacts share the release version. Local builds without `VERSION` still default to `ui-0.0.1`. The release includes AARs, dependency metadata, and sources JARs.
 
 Before tagging, run:
 
