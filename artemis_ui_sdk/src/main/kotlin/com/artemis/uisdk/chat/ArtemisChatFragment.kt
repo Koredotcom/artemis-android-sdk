@@ -305,6 +305,9 @@ class ArtemisChatFragment : Fragment() {
         super.onStart()
         if (::artemisChatViewModel.isInitialized) {
             artemisChatViewModel.start()
+            artemisChatViewModel.returnedToForeground(
+                agentCallActive = activeMediaEndpoint != null || acceptedMediaCallId != null || pendingMediaInvite != null,
+            )
             pendingMediaInvite?.takeIf { acceptedMediaCallId == null }?.let(::showIncomingMediaInvite)
         }
     }
@@ -675,6 +678,7 @@ class ArtemisChatFragment : Fragment() {
     override fun onStop() {
         if (::artemisChatViewModel.isInitialized) artemisChatViewModel.authorizationBrowserDeparted()
         if (::artemisChatViewModel.isInitialized) artemisChatViewModel.sendPresence(false)
+        if (::artemisChatViewModel.isInitialized) artemisChatViewModel.enteredBackground()
         super.onStop()
     }
 

@@ -3,5 +3,6 @@
     <string name="enter_your_runtime_configuration">Configure sample-runtime.local.properties, rebuild the sample, and open the reusable chat UI.</string>
     <string name="artemis_android_ui_sdk">Artemis Android UI SDK</string>
     <string name="open_chat">Open chat</string>
+    <string name="open_live_call">Open live call</string>
     <string name="socket_module_artemis_socket_sdk_artemis_socket_0_0_2">Socket module: artemis_socket_sdk:artemis-socket-0.0.2</string>
 </resources>

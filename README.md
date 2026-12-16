@@ -121,6 +121,39 @@ Configure the SDK through `ArtemisUIConfig` in Kotlin or `sdk_configurations.yam
 - **Connection and session:** `ArtemisConnectionConfig` supports device language detection; `ArtemisReconnectionConfig` sets retry behavior; `ArtemisSessionConfig` controls session lifecycle. YAML settings live under `connection.language_detection`, `websocket.reconnection.*`, and `session.*`.
 - **History, attachments, and Contact Center:** `ArtemisHistoryConfig` sets page and history limits; `ArtemisAttachmentConfig` sets maximum file size and allowed MIME types; `ArtemisContactCenterConfig` can override the media stack URL. YAML settings are `chat.history_page_size`, `chat.max_history_pages`, `attachments.max_file_size_bytes`, `attachments.allowed_mime_types`, and `contact_center.sip_stack_url`.
 
+## Live voice calls
+
+A customer who is on a voice call can follow it in the app: read the transcript, type to the call, and open an invitation that the call sends. Runtime needs a verified customer, so connect with a hosted bootstrap token and not with a public API key.
+
+Use `client.omnichannel()` with the socket SDK, or `handle.omnichannel` while a chat is open. Register listeners with `addListener(...)` or `handle.addOmnichannelListener(...)`. Callbacks run on the main thread.
+
+```kotlin
+val live = client.omnichannel()
+live.addListener(events) // An ArtemisOmnichannelListener. Add it before joining.
+live.discoverLiveSession(object : ArtemisResultCallback<ArtemisOmnichannel.Discovery> {
+    override fun onSuccess(found: ArtemisOmnichannel.Discovery?) {
+        if (found != null) live.joinLiveSession(found.sessionId, joined) // joined is another callback.
+    }
+    override fun onFailure(error: ArtemisOmnichannelException) = show(error.code)
+})
+live.sendLiveMessage("My order number is 1234")
+live.leaveLiveSession(null)
+```
+
+- **Consent:** Read it with `getConsent(LIVE_TRANSCRIPT_SYNC, ...)`. Call `grantConsent(...)` only after the customer agreed. Without it, Runtime answers `CONSENT_REQUIRED`.
+- **Lines:** On `onLiveSessionJoined`, replace the shown lines. On `onLiveTranscriptItem`, add the line or update the one with the same ID. `getPayload()` holds rich content and actions.
+- **Typed lines:** They are never sent again after a lost connection. `onLiveMessageFailed` reports a line that did not reach the call.
+- **Lost connection:** The SDK joins again and gets the missed lines. `mayHaveGap` tells you when some can be missing.
+- **Leaving:** The call continues. The SDK replaces its connection, which cancels running uploads.
+- **Invitations:** `openInvitation(code, ...)` for a link and `openInvitationNotification(reference, ...)` for a push notification. A code works once, so store `invitation.toJson()` until the customer answers with `submitInvitation(...)`. The SDK cannot submit files yet.
+- **App returns to the foreground:** Call `client.resume()`. The chat screen of the UI SDK does this by itself.
+
+`LiveCallActivity` in the sample app shows the full flow.
+
+### `project_id` must match the token
+
+The SDK now refuses a token that belongs to another project and reports an error without retrying. Earlier versions connected, and then asked for history and files under the wrong project.
+
 ## Socket dependency status
 
 The sample builds against the local socket and UI modules together. The current release packages both artifacts at version `1.0.3`; use the aggregate dependency shown above in host apps.

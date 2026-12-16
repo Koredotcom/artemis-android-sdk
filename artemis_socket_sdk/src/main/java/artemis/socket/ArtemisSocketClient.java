@@ -52,6 +52,8 @@ public final class ArtemisSocketClient {
     private volatile int generation;
     private volatile int historyGeneration;
     private long lastActivityAt;
+    private long lastReceivedAt;
+    private final ArtemisOmnichannelClient omnichannel;
     private volatile boolean newSessionRequested;
     private volatile long newSessionRevision;
     private ScheduledFuture<?> reconnectTask, refreshTask, readyTask, idleTask, endTask;
@@ -76,7 +78,11 @@ public final class ArtemisSocketClient {
         this.socketFactory = socketFactory == null ? httpClient : socketFactory;
         this.scheduler = scheduler;
         this.mainHandler = new Dispatch(callbacks, scheduler);
+        this.omnichannel = new ArtemisOmnichannelClient(this);
     }
+
+    /** Live voice calls, consent, and invitations. Uses this client's connection. */
+    public ArtemisOmnichannelClient omnichannel() { return omnichannel; }
 
     private static Executor androidCallbacks() {
         Handler handler = new Handler(Looper.getMainLooper());
@@ -112,7 +118,40 @@ public final class ArtemisSocketClient {
         if (socket != null) socket.close(1000, "Client disconnect");
         cancelAttachmentJobs("DISCONNECTED");
         failPendingFeedback("DISCONNECTED", "Connection closed before feedback acknowledgement");
+        omnichannel.handleDisconnected(false);
         notifyDisconnected("Client disconnect");
+    }
+
+    /** {@link #resume(long)} with a 30 second limit. */
+    public void resume() { resume(30000L); }
+
+    /**
+     * Restores the connection after the app returns to the foreground. Android can drop a socket
+     * without telling the app, so a socket that received nothing for {@code staleAfterMs} is replaced.
+     * Replacing it cancels running uploads. Does nothing after disconnect() or endSession().
+     */
+    public synchronized void resume(long staleAfterMs) {
+        if (connected && System.currentTimeMillis() - lastReceivedAt < staleAfterMs) return;
+        reconnectNow();
+    }
+
+    /** Replaces the current socket at once, without waiting for it to close. */
+    synchronized void reconnectNow() {
+        if (disconnectRequested || shutdown || endingSession || connecting) return;
+        cancel(reconnectTask); reconnectTask = null;
+        reconnectAttempts = 0; cappedReconnectAttempts = 0;
+        dropSocket();
+        beginConnect();
+    }
+
+    private void dropSocket() {
+        cancel(readyTask); cancel(refreshTask); cancel(idleTask);
+        WebSocket old = webSocket; webSocket = null; connected = false;
+        if (old == null) return;
+        old.close(1000, "Replacing connection");
+        cancelAttachmentJobs("DISCONNECTED");
+        failPendingFeedback("DISCONNECTED", "Connection closed before feedback acknowledgement");
+        omnichannel.handleDisconnected(true);
     }
 
     /** Ends the Runtime conversation; disconnect() only detaches the socket. */
@@ -121,6 +160,7 @@ public final class ArtemisSocketClient {
         newSessionRequested = true;
         ++newSessionRevision;
         endingSession = true;
+        omnichannel.handleDisconnected(false);
         cancelAttachmentJobs("SESSION_CHANGED");
         cancel(refreshTask); cancel(idleTask); cancel(reconnectTask);
         if (!connected || webSocket == null) {
@@ -177,6 +217,7 @@ public final class ArtemisSocketClient {
             WebSocket old = webSocket; webSocket = null; connected = false;
             if (old != null) old.cancel();
             connecting = false;
+            omnichannel.handleDisconnected(true);
             beginConnect();
             throw new IllegalStateException("Refreshing the idle connection; retry when connected");
         }
@@ -189,6 +230,7 @@ public final class ArtemisSocketClient {
         if (customData.size() > 0) frame.add("customData", customData.deepCopy());
         if (interactionContext != null) frame.add("interactionContext", interactionContext.deepCopy());
         sendFrame(frame);
+        omnichannel.trackChatMessage(messageId);
     }
 
     public void submitAction(String actionId, String value, Map<String, String> formData, String renderId) {
@@ -248,7 +290,7 @@ public final class ArtemisSocketClient {
         sendFrame(frame);
     }
 
-    public void submitAction(String actionId, String value, Map<String, String> formData, String renderId,
+    public synchronized void submitAction(String actionId, String value, Map<String, String> formData, String renderId,
             String displayText, String messageId) {
         if (isBlank(actionId)) throw new IllegalArgumentException("actionId is required");
         if (formData != null) for (Map.Entry<String, String> e : formData.entrySet()) {
@@ -264,6 +306,7 @@ public final class ArtemisSocketClient {
             frame.addProperty("messageId", messageId);
         }
         sendFrame(frame);
+        omnichannel.trackChatMessage(frame.has("messageId") ? messageId : null);
     }
 
     /** Existing Runtime JIT authorization contract; no credentials or callback URL are sent. */
@@ -301,7 +344,7 @@ public final class ArtemisSocketClient {
         try { sendFrame(frame); } catch (IllegalStateException ignored) { }
     }
 
-    private synchronized void sendFrame(JsonObject frame) {
+    synchronized void sendFrame(JsonObject frame) {
         String serialized = GSON.toJson(frame);
         if (!requireConnectedSocket().send(serialized)) throw new IllegalStateException("Artemis socket rejected the message");
         markActivity();
@@ -786,6 +829,13 @@ public final class ArtemisSocketClient {
             synchronized (this) {
                 if (!current(epoch)) return;
                 connecting = false;
+                if (error instanceof ProjectMismatch) {
+                    // Retrying cannot fix a wrong project_id.
+                    disconnectRequested = true;
+                    notifyDisconnected("Project mismatch");
+                    notifyError(error);
+                    return;
+                }
                 notifyError(error);
                 if (isCapped(error)) sdkToken = null;
                 scheduleReconnect(isCapped(error));
@@ -889,6 +939,7 @@ public final class ArtemisSocketClient {
             String previous = stringValue(sessionScope, key), next = stringValue(scope, key);
             if (!isBlank(previous) && !previous.equals(next)) throw new HttpFailure(403, "Runtime changed SDK session scope");
         }
+        if (!refresh) requireConfiguredProject(payload, scope);
         sdkToken = token;
         JsonObject nextScope = new JsonObject();
         for (String key : new String[]{"tenantId", "projectId", "channelId", "deploymentId", "permissions", "showActivityUpdates", "activityVisibilityPolicy"}) {
@@ -907,6 +958,14 @@ public final class ArtemisSocketClient {
         try { if (payload.has("expiresIn")) expiry = payload.get("expiresIn").getAsLong(); } catch (RuntimeException ignored) { }
         tokenExpiresAt = expiry > 0 ? System.currentTimeMillis() + Math.min(expiry, 31536000) * 1000 : 0;
         scheduleRefresh();
+    }
+
+    /** A token of another project would connect, and history and file requests would then name the wrong project. */
+    private void requireConfiguredProject(JsonObject payload, JsonObject scope) {
+        String project = stringValue(scope, "projectId");
+        if (isBlank(project)) project = stringValue(payload, "projectId");
+        // Older Runtime responses do not name the project.
+        if (!isBlank(project) && !project.equals(configuration.getProjectId().trim())) throw new ProjectMismatch();
     }
 
     private synchronized void scheduleRefresh() {
@@ -928,6 +987,7 @@ public final class ArtemisSocketClient {
                         notifyDisconnected("Token refresh failed");
                         cancelAttachmentJobs("DISCONNECTED");
                         failPendingFeedback("DISCONNECTED", "Connection closed before feedback acknowledgement");
+                        omnichannel.handleDisconnected(configuration.isReconnectionEnabled());
                         scheduleReconnect(isCapped(error));
                     }
                 }
@@ -1017,6 +1077,7 @@ public final class ArtemisSocketClient {
         if (old != null) old.cancel();
         cancelAttachmentJobs("DISCONNECTED");
         failPendingFeedback("DISCONNECTED", "Connection closed before feedback acknowledgement");
+        omnichannel.handleDisconnected(retry && !endingSession && configuration.isReconnectionEnabled());
         notifyDisconnected(reason);
         if (error != null) notifyError(error);
         if (endingSession) { sdkToken = null; sessionId = null; disconnectRequested = true; return; }
@@ -1030,7 +1091,9 @@ public final class ArtemisSocketClient {
         try {
             JsonObject payload = JsonParser.parseString(text).getAsJsonObject();
             String type = stringValue(payload, "type");
+            lastReceivedAt = System.currentTimeMillis();
             markActivity();
+            if (omnichannel.handleFrame(type, payload, text)) return;
             if ("feedback.ack".equals(type)) handleFeedbackAcknowledgement(payload);
             if ("agent_transfer_survey.ack".equals(type)) handleSurveyAcknowledgement(payload);
             if ("session_start".equals(type)) {
@@ -1052,6 +1115,7 @@ public final class ArtemisSocketClient {
                 notifyConnected(sessionId);
                 scheduleRefresh();
                 markActivity();
+                omnichannel.handleConnected();
                 return;
             }
             notifyMessage(text);
@@ -1077,7 +1141,8 @@ public final class ArtemisSocketClient {
     public synchronized void markActivity() {
         lastActivityAt = System.currentTimeMillis();
         cancel(idleTask);
-        if (!connected || configuration.getIdleTimeoutMs() == 0 || shutdown) return;
+        // A quiet caller must not end the call that the app follows.
+        if (!connected || configuration.getIdleTimeoutMs() == 0 || shutdown || omnichannel.isFollowing()) return;
         int epoch = generation;
         idleTask = scheduler.schedule(() -> {
             if (!current(epoch)) return;
@@ -1085,6 +1150,26 @@ public final class ArtemisSocketClient {
             if (configuration.isEndSessionOnIdle()) endSession(); else disconnect();
         }, configuration.getIdleTimeoutMs(), TimeUnit.MILLISECONDS);
     }
+
+    interface TokenCallback { void complete(String token, Exception error); }
+
+    /** Reads the SDK token on the connection thread, so it never races a connect or a refresh. */
+    void withToken(TokenCallback callback) {
+        if (shutdown) throw new IllegalStateException("Artemis client is shut down");
+        executor.execute(() -> {
+            String token = null; Exception failure = null;
+            try { token = getToken(); } catch (Exception error) { failure = error; }
+            callback.complete(token, failure);
+        });
+    }
+    OkHttpClient httpClient() { return httpClient; }
+    String projectId() { return configuration.getProjectId().trim(); }
+    void post(Runnable callback) { mainHandler.post(callback); }
+    /** Runs a short task under the client lock. */
+    ScheduledFuture<?> schedule(Runnable task, long delayMs) {
+        return scheduler.schedule(() -> { synchronized (ArtemisSocketClient.this) { task.run(); } }, delayMs, TimeUnit.MILLISECONDS);
+    }
+    synchronized void deliverMessage(String payload) { notifyMessage(payload); }
 
     /** Paginated Runtime history. An unsupported route leaves legacy chat usable. */
     public synchronized void invalidateHistoryLoads() { ++historyGeneration; }
@@ -1119,12 +1204,15 @@ public final class ArtemisSocketClient {
         });
     }
 
-    private static String encode(String value) {
+    static String encode(String value) {
         try { return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20"); }
         catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
     }
-    private static void cancel(ScheduledFuture<?> task) { if (task != null) task.cancel(false); }
-    private static final class HttpFailure extends IOException {
+    static void cancel(ScheduledFuture<?> task) { if (task != null) task.cancel(false); }
+    static final class ProjectMismatch extends IllegalStateException {
+        ProjectMismatch() { super("The SDK token belongs to another project. Check project_id."); }
+    }
+    static final class HttpFailure extends IOException {
         final int status;
         HttpFailure(int status, String message) { super(message); this.status = status; }
     }
@@ -1150,7 +1238,7 @@ public final class ArtemisSocketClient {
         }
     }
 
-    private String httpEndpoint() {
+    String httpEndpoint() {
         String endpoint = stripTrailingSlash(configuration.getEndpoint());
         if (endpoint.startsWith("wss://")) {
             return "https://" + endpoint.substring("wss://".length());

@@ -18,6 +18,10 @@ import com.artemis.uisdk.chat.AgentMediaCallTerminated as AgentMediaCallTerminat
 import com.artemis.uisdk.chat.AgentMediaEndpoint
 import com.artemis.uisdk.chat.AgentMediaSbcDetails
 import com.google.gson.JsonObject
+import artemis.socket.ArtemisOmnichannel
+import artemis.socket.ArtemisOmnichannelClient
+import artemis.socket.ArtemisOmnichannelException
+import artemis.socket.ArtemisOmnichannelListener
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -214,6 +218,34 @@ class ArtemisUiHandle internal constructor(
     @MainThread fun submitTransferSurvey(messageId: String, score: Int, comments: String?) {
         checkMainThread(); chatViewModel?.submitTransferSurvey(messageId, score, comments)
     }
+
+    private val omnichannelListeners = CopyOnWriteArrayList<ArtemisOmnichannelListener>()
+    /**
+     * Live voice calls, consent, and invitations of the open chat. Null until the chat has started and
+     * after it closes, so read it again for each use. Live lines never appear in the chat itself.
+     */
+    val omnichannel: ArtemisOmnichannelClient? get() = chatViewModel?.omnichannel
+    /** Live call events. The listener stays registered when the chat closes and opens again. */
+    fun addOmnichannelListener(listener: ArtemisOmnichannelListener): AutoCloseable {
+        checkAvailable()
+        omnichannelListeners.add(listener)
+        return AutoCloseable { omnichannelListeners.remove(listener) }
+    }
+    internal val omnichannelForwarder = object : ArtemisOmnichannelListener {
+        override fun onLiveSessionJoined(
+            sessionId: String, transcript: List<ArtemisOmnichannel.TranscriptItem>,
+            participants: List<ArtemisOmnichannel.Participant>, isRejoin: Boolean, mayHaveGap: Boolean,
+        ) = omnichannelListeners.forEach { it.onLiveSessionJoined(sessionId, transcript, participants, isRejoin, mayHaveGap) }
+        override fun onLiveTranscriptItem(item: ArtemisOmnichannel.TranscriptItem) =
+            omnichannelListeners.forEach { it.onLiveTranscriptItem(item) }
+        override fun onLiveParticipantsChanged(participants: List<ArtemisOmnichannel.Participant>) =
+            omnichannelListeners.forEach { it.onLiveParticipantsChanged(participants) }
+        override fun onLiveMessageFailed(messageId: String, error: ArtemisOmnichannelException) =
+            omnichannelListeners.forEach { it.onLiveMessageFailed(messageId, error) }
+        override fun onLiveSessionEnded(sessionId: String, reason: String) =
+            omnichannelListeners.forEach { it.onLiveSessionEnded(sessionId, reason) }
+    }
+
     private fun checkMainThread() {
         checkAvailable()
         check(Looper.myLooper() == Looper.getMainLooper()) { "Call UI commands on the main thread" }
@@ -332,6 +364,7 @@ class ArtemisUiHandle internal constructor(
         isClosed = true
         chatSessionShutdownCallback = null
         eventListeners.clear()
+        omnichannelListeners.clear()
         renderers.clear()
         authorizationLauncher = null
         ArtemisUI.unregisterHandle(this)

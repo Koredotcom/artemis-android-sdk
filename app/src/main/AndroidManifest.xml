@@ -14,6 +14,9 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".LiveCallActivity"
+            android:exported="false" />
+        <activity
             android:name="com.artemis.uisdk.chat.ArtemisChatActivity"
             android:exported="true"
             tools:replace="android:exported"/>

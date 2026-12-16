@@ -118,6 +118,23 @@ public class ArtemisSocketClientTest {
         assertEquals(1, h.count("/api/v1/sdk/init")); assertEquals(2, h.count("/api/v1/sdk/ws-ticket"));
         assertTrue(h.client.isConnected());
     }
+    @Test public void aTokenOfAnotherProjectStopsTheConnectionWithoutRetries() throws Exception {
+        for (String scoped : new String[]{"\"projectId\":\"other\"", "\"scope\":{\"projectId\":\"other\"}"}) {
+            if (h != null) h.client.shutdown();
+            h = new Harness(config().reconnection(true, 5, 1, 1).build()); h.initScope = scoped;
+            h.client.connect(); h.await(() -> h.lastError instanceof IllegalStateException);
+            assertEquals("The reason comes last, so a status line keeps it", 1, h.disconnectedBeforeError);
+            Thread.sleep(60);
+            assertEquals(1, h.count("/api/v1/sdk/init")); assertEquals(0, h.sockets.size());
+            // The refused token is not kept, so a second connect is refused as well.
+            h.lastError = null; h.client.connect(); h.await(() -> h.lastError instanceof IllegalStateException);
+            assertEquals(2, h.count("/api/v1/sdk/init")); assertEquals(0, h.sockets.size());
+        }
+    }
+    @Test public void aResponseWithoutAProjectStillConnects() throws Exception {
+        h = new Harness(config().build()); h.initScope = "\"channelId\":\"channel\"";
+        h.client.connect(); h.awaitSockets(1); h.ready(); assertTrue(h.client.isConnected());
+    }
     @Test public void hostedBootstrapNeverUsesPublicKeyOrUrlCredentials() throws Exception {
         start(ArtemisSocketConfiguration.builder().endpoint("https://runtime.example.com").projectId("project").bootstrapTokenProvider(() -> "hosted"));
         assertNull(h.requests.get(0).header("X-Public-Key"));
@@ -562,6 +579,7 @@ public class ArtemisSocketClientTest {
         final List<Request> requests = new CopyOnWriteArrayList<>(); final List<String> bodies = new CopyOnWriteArrayList<>();
         final List<FakeSocket> sockets = new CopyOnWriteArrayList<>(); final ArtemisSocketClient client;
         volatile boolean changeScopeOnRefresh, blockInit;
+        volatile String initScope = "\"tenantId\":\"t\",\"projectId\":\"project\",\"channelId\":\"channel\""; volatile Throwable lastError; volatile int disconnectedBeforeError;
         final AtomicInteger failInits = new AtomicInteger();
         final CountDownLatch initEntered = new CountDownLatch(1), releaseInit = new CountDownLatch(1);
         final List<Runnable> callbacks = new CopyOnWriteArrayList<>();
@@ -594,7 +612,7 @@ public class ArtemisSocketClientTest {
                 else if (path.endsWith("messages")) payload = request.url().queryParameter("cursor") == null
                     ? "{\"messages\":[{\"id\":\"a\",\"role\":\"assistant\",\"content\":\"one\"}],\"hasMore\":true,\"nextCursor\":\"cursor\"}"
                     : "{\"messages\":[{\"id\":\"b\",\"role\":\"assistant\",\"content\":\"two\"}],\"hasMore\":false}";
-                else payload = "{\"token\":\"token\",\"expiresIn\":"+expirySeconds+",\"tenantId\":\"t\",\"projectId\":\"project\",\"channelId\":\"channel\"}";
+                else payload = "{\"token\":\"token\",\"expiresIn\":"+expirySeconds+","+initScope+"}";
                 if (path.endsWith("/refresh") && changeScopeOnRefresh) payload = payload.replace("\"channel\"", "\"other-channel\"");
                 return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(path.endsWith("/delivery-url") ? deliveryStatus : path.contains("/attachments") ? attachmentStatus : httpStatus).message("fixture")
                     .body(ResponseBody.create(payload, MediaType.get("application/json"))).build();
@@ -619,7 +637,7 @@ public class ArtemisSocketClientTest {
         void message(String text) { FakeSocket socket = sockets.get(sockets.size()-1); socket.listener.onMessage(socket, text); }
         JsonObject lastFrame() { List<String> frames = sockets.get(sockets.size()-1).frames; return JsonParser.parseString(frames.get(frames.size()-1)).getAsJsonObject(); }
         public void onLog(String message) { } public void onConnecting() { } public void onConnected(String id) { connectedCallbacks.incrementAndGet(); }
-        public void onDisconnected(String reason) { disconnectedCallbacks.incrementAndGet(); } public void onMessage(String payload) { } public void onError(Throwable error) { }
+        public void onDisconnected(String reason) { disconnectedCallbacks.incrementAndGet(); } public void onMessage(String payload) { } public void onError(Throwable error) { disconnectedBeforeError = disconnectedCallbacks.get(); lastError = error; }
         public void onIdleTimeout(long timeoutMs, String behavior) { idleTimeoutMs = timeoutMs; idleTimeoutBehavior = behavior; idleTimeoutCallbacks.incrementAndGet(); }
         public void onHistory(String id, String payload) { history = payload; historyReady.countDown(); }
     }

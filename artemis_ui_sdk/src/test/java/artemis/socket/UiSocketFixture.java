@@ -50,6 +50,13 @@ public final class UiSocketFixture {
         }, task -> main.post(task), Executors.newSingleThreadScheduledExecutor());
         return client;
     }
+    /** Makes the socket look like it received nothing for a long time. */
+    public void silence() {
+        try {
+            java.lang.reflect.Field last = ArtemisSocketClient.class.getDeclaredField("lastReceivedAt");
+            last.setAccessible(true); last.setLong(client, 1);
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+    }
     public void receive(String frame) { socketListener.onMessage(socket, frame); }
     public JsonObject lastFrame() { return JsonParser.parseString(frames.get(frames.size() - 1)).getAsJsonObject(); }
 }

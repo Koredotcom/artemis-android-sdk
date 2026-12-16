@@ -1,5 +1,6 @@
 package com.artemis.uisdk.sample
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -17,8 +18,6 @@ import com.artemis.uisdk.ArtemisUIConfig
 import com.artemis.uisdk.ArtemisUiEvent
 import com.artemis.uisdk.ArtemisUiHandle
 import com.artemis.uisdk.ChatOptions
-import com.google.gson.JsonParseException
-import com.google.gson.JsonParser
 
 /** Minimal host-app integration sample. Runtime settings come from ignored local properties or environment variables. */
 class MainActivity : AppCompatActivity() {
@@ -31,10 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var channelName = BuildConfig.ARTEMIS_SAMPLE_CHANNEL_NAME
     private var chatTitle = BuildConfig.ARTEMIS_SAMPLE_CHAT_TITLE
     // Hosted bootstrap: set CHANNEL_SECRET to use /api/v1/sdk/customer-sessions instead of API_KEY.
-    private var tenantId = BuildConfig.ARTEMIS_SAMPLE_TENANT_ID
     private var channelSecret = BuildConfig.ARTEMIS_SAMPLE_CHANNEL_SECRET
-    private var verifiedUserId = BuildConfig.ARTEMIS_SAMPLE_VERIFIED_USER_ID
-    private var customAttributesJson = BuildConfig.ARTEMIS_SAMPLE_CUSTOM_ATTRIBUTES_JSON
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +55,10 @@ class MainActivity : AppCompatActivity() {
         mainActivityRootLayout.addView(Button(this).apply {
             text = context.getString(R.string.open_chat)
             setOnClickListener { openChat() }
+        }, LinearLayout.LayoutParams(-1, convertDpToPixels(52)).apply { topMargin = convertDpToPixels(12) })
+        mainActivityRootLayout.addView(Button(this).apply {
+            text = context.getString(R.string.open_live_call)
+            setOnClickListener { startActivity(Intent(this@MainActivity, LiveCallActivity::class.java)) }
         }, LinearLayout.LayoutParams(-1, convertDpToPixels(52)).apply { topMargin = convertDpToPixels(12) })
         mainActivityRootLayout.addView(TextView(this).apply {
             text = context.getString(R.string.socket_module_artemis_socket_sdk_artemis_socket_0_0_2)
@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
             runCatchingConfig { initializeAndShow(apiKeyConnection()) }
             return
         }
-        val provider = runCatchingConfig { customerSessionProvider() } ?: return
+        val provider = runCatchingConfig { SampleRuntime.customerSessionProvider() } ?: return
         // The SDK calls the provider on its background thread for the first init and each later init.
         runCatchingConfig { initializeAndShow(hostedBootstrapConnection(provider)) }
     }
@@ -157,29 +157,6 @@ class MainActivity : AppCompatActivity() {
             apiKey = apiKey,
             channelId = resolvedChannelId,
             channelName = if (resolvedChannelId == null) channelNameOrDefault() else null,
-        )
-    }
-
-    private fun customerSessionProvider(): CustomerSessionBootstrapProvider {
-        val resolvedChannelId = channelIdOrNull()
-        val customAttributes = customAttributesJson.trim().takeIf { it.isNotEmpty() }?.let {
-            val parsed = try {
-                JsonParser.parseString(it)
-            } catch (error: JsonParseException) {
-                throw IllegalArgumentException("CUSTOM_ATTRIBUTES_JSON must be a JSON object")
-            }
-            require(parsed.isJsonObject) { "CUSTOM_ATTRIBUTES_JSON must be a JSON object" }
-            parsed.asJsonObject
-        }
-        return CustomerSessionBootstrapProvider(
-            endpoint = endpoint,
-            channelSecret = channelSecret.trim(),
-            tenantId = tenantId.trim(),
-            projectId = projectId.trim(),
-            channelId = resolvedChannelId,
-            channelName = if (resolvedChannelId == null) channelNameOrDefault() else null,
-            verifiedUserId = verifiedUserId.trim(),
-            customAttributes = customAttributes,
         )
     }
 

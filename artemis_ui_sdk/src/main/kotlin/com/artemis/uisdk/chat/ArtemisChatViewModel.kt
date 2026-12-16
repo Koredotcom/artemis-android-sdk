@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import artemis.socket.ArtemisFeedbackCallback
@@ -101,7 +102,9 @@ class ArtemisChatViewModel internal constructor(
                     artemisUiHandle.config.reconnection.maxDelayMs,
                 )
                 .build()
-            artemisSocketClient = createSocketClient(socketConfiguration, socketListener)
+            artemisSocketClient = createSocketClient(socketConfiguration, socketListener).also {
+                it.omnichannel().addListener(artemisUiHandle.omnichannelForwarder)
+            }
             setState(mutableChatUiState.value.copy(connectionStatus = ConnectionStatus.CONNECTING, errorMessage = null))
             artemisUiHandle.emit(ArtemisUiEvent.ConnectionChanged("CONNECTING"))
             artemisSocketClient?.connect()
@@ -791,6 +794,18 @@ class ArtemisChatViewModel internal constructor(
         start()
     }
 
+    internal val omnichannel get() = artemisSocketClient?.omnichannel()
+    private var leftForegroundAt: Long? = null
+    internal fun enteredBackground() { leftForegroundAt = SystemClock.elapsedRealtime() }
+    /** Android can drop the socket of a hidden app without telling it, so a long absence checks the connection. */
+    internal fun returnedToForeground(agentCallActive: Boolean) {
+        val away = leftForegroundAt?.let { SystemClock.elapsedRealtime() - it } ?: return
+        leftForegroundAt = null
+        // Replacing the socket would break an agent call, an upload, or a sign-in that returns from the browser.
+        if (away < STALE_CONNECTION_MS || agentCallActive || activeAttachmentId != null || browserAuthorization != null) return
+        artemisSocketClient?.resume(STALE_CONNECTION_MS)
+    }
+
     fun closeSession(reason: String) {
         if (isClosed) return
         isClosed = true
@@ -1278,4 +1293,6 @@ class ArtemisChatViewModel internal constructor(
     override fun onCleared() {
         closeSession("VIEWMODEL_CLEARED")
     }
+
+    private companion object { const val STALE_CONNECTION_MS = 30_000L }
 }
