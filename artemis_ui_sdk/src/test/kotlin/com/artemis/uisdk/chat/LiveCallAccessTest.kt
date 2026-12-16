@@ -100,6 +100,15 @@ class LiveCallAccessTest {
         returnAfter(60); await { wire.socket !== first }
         assertEquals("The token is reused", 1, wire.requests.count { it.endsWith("/init") })
     }
+    @Test fun aLongAbsenceKeepsTheSocketThatOwesAReply() {
+        val first = wire.socket
+        assertTrue(vm.sendText("slow question")); returnAfter(60)
+        assertSame(first, wire.socket)
+        wire.receive("""{"type":"response_start","messageId":"reply"}""")
+        wire.receive("""{"type":"response_end","messageId":"reply","fullText":"slow answer"}""")
+        await { vm.state.value.messages.lastOrNull()?.text == "slow answer" }
+        returnAfter(60); await { wire.socket !== first }
+    }
     @Test fun aLongAbsenceKeepsASocketThatStillReceives() {
         val first = wire.socket
         vm.enteredBackground(); ShadowSystemClock.advanceBy(Duration.ofSeconds(60)); vm.returnedToForeground(false)

@@ -801,8 +801,9 @@ class ArtemisChatViewModel internal constructor(
     internal fun returnedToForeground(agentCallActive: Boolean) {
         val away = leftForegroundAt?.let { SystemClock.elapsedRealtime() - it } ?: return
         leftForegroundAt = null
-        // Replacing the socket would break an agent call, an upload, or a sign-in that returns from the browser.
-        if (away < STALE_CONNECTION_MS || agentCallActive || activeAttachmentId != null || browserAuthorization != null) return
+        // Replacing the socket would lose a pending reply, or break an agent call, an upload, or a sign-in
+        // that returns from the browser.
+        if (away < STALE_CONNECTION_MS || state.value.isTyping || agentCallActive || activeAttachmentId != null || browserAuthorization != null) return
         artemisSocketClient?.resume(STALE_CONNECTION_MS)
     }
 
