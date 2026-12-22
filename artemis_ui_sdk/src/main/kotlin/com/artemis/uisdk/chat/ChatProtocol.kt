@@ -243,8 +243,13 @@ internal class ChatTranscript(private val contactCenterEnabled: Boolean = true, 
     }
     fun configureScope(value: JsonObject) { scope = value.deepCopy() }
     fun update(value: ChatUiState) { state = value }
-    fun acceptedUser(id: String, text: String, metadata: JsonObject? = null) {
-        upsert(ChatMessage(id, id, MessageRole.USER, if (redaction) "••••" else text,
+    /** [display] replaces [text] in the local transcript only, for example a masked one-time code. */
+    fun acceptedUser(id: String, text: String, metadata: JsonObject? = null, display: String? = null) {
+        if (display != null) {
+            maskedUserText[id] = display; maskedUserText[text] = display
+            while (maskedUserText.size > 40) maskedUserText.remove(maskedUserText.keys.first())
+        }
+        upsert(ChatMessage(id, id, MessageRole.USER, if (redaction) "••••" else display ?: text,
             metadata = if (redaction) null else metadata?.deepCopy(), messageStatus = MessageStatus.ACCEPTED, pendingRender = redaction))
         activeRequest = id
         parked.remove(id)?.let(::apply)
@@ -355,7 +360,8 @@ internal class ChatTranscript(private val contactCenterEnabled: Boolean = true, 
             is ChatFrame.UserRender -> {
                 val old = state.messages.find { it.messageId == frame.id && it.role == MessageRole.USER }
                 if (old == null) { parked[frame.id] = frame; while (parked.size > 100) parked.remove(parked.keys.first()); return }
-                if (old.pendingRender) upsert(old.copy(text = if (frame.withheld) "••••" else userDisplay(frame.text), pendingRender = false))
+                val mask = maskedUserText[frame.id]
+                if (old.pendingRender) upsert(old.copy(text = mask ?: if (frame.withheld) "••••" else userDisplay(frame.text), pendingRender = false))
             }
             is ChatFrame.Typing -> if (state.activityText == null) state = state.copy(isTyping = frame.active)
             is ChatFrame.Cancel -> {
@@ -400,8 +406,15 @@ internal class ChatTranscript(private val contactCenterEnabled: Boolean = true, 
         if (frame.type == "status_update") state = state.copy(activityText = text, isTyping = true)
         else upsert(ChatMessage(p.string("messageId", "id") ?: UUID.randomUUID().toString(), role = MessageRole.SYSTEM, text = text))
     }
+    /** Local masks (a sent one-time code), keyed by message id and by the sent text. History may hold the plain value. */
+    private val maskedUserText = linkedMapOf<String, String>()
+
     fun mergeHistory(messages: List<ChatMessage>, transferRevisionAtRequest: Long = transferLiveRevision) {
         val history = messages.map(::presentation).distinctBy { it.messageId }.map { message ->
+            if (message.role != MessageRole.USER) return@map message
+            val mask = maskedUserText[message.messageId] ?: maskedUserText[message.text.trim()]
+            if (mask == null) message else message.copy(text = mask)
+        }.map { message ->
             if (redaction && message.role == MessageRole.USER) message.copy(metadata = message.metadata?.deepCopy()?.apply { remove("display_label") }) else message
         }
         val existingFeedback = state.messages.associateBy { it.serverMessageId ?: it.messageId }

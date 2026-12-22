@@ -5,7 +5,7 @@ object ArtemisDefaultTemplates {
     @JvmField
     val types: List<String> = listOf(
         "markdown", "carousel", "image", "html", "video", "audio", "file",
-        "list", "kpi", "table", "chart", "form", "progress", "feedback",
+        "list", "kpi", "table", "chart", "form", "progress", "feedback", "otp_validation",
         "quick_replies", "adaptive_card", "deep_link", "slack", "ag_ui", "whatsapp",
     )
 }

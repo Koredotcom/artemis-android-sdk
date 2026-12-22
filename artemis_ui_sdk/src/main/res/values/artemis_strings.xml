@@ -103,4 +103,11 @@
     <string name="artemis_auth_authorize">Authorize</string>
     <string name="artemis_auth_check">Check authorization</string>
     <string name="artemis_auth_cancel">Cancel request</string>
+    <string name="artemis_otp_code_label">Verification code</string>
+    <string name="artemis_otp_submit">Verify</string>
+    <string name="artemis_otp_enter">Enter code</string>
+    <string name="artemis_otp_pending">Waiting for your code</string>
+    <string name="artemis_otp_sent">Code sent</string>
+    <string name="artemis_otp_close">Close</string>
+    <string name="artemis_otp_unavailable">Could not send the code. Check your connection and try again.</string>
 </resources>
