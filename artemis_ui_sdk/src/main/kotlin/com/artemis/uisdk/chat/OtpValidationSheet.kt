@@ -53,6 +53,7 @@ internal class OtpValidationSheet private constructor(
     private val strings: ArtemisStrings,
     private val callbacks: ChatMessageAdapter.Callbacks,
     private val state: OtpValidationState,
+    private val contentKey: String,
     private val onChanged: () -> Unit,
 ) : BottomSheetDialog(context) {
     private val primary = context.artemisColor(theme, R.color.artemis_primary)
@@ -290,11 +291,14 @@ internal class OtpValidationSheet private constructor(
         ) {
             val activity = context.activity() ?: return
             if (activity.isFinishing || activity.isDestroyed) return
-            current?.get()?.takeIf { it.isShowing }?.dismiss()
+            val open = current?.get()?.takeIf { it.isShowing }
+            // The same OTP is already on screen: keep it instead of sliding in a second sheet.
+            if (open != null && open.contentKey == OtpValidationState.contentKey(data)) return
+            open?.dismiss()
             // The host activity may not use a Material theme; the sheet always does.
             val themed = android.view.ContextThemeWrapper(activity, R.style.Theme_ArtemisUI)
             val sheet = OtpValidationSheet(themed, message, template, theme, strings, callbacks,
-                OtpValidationState(message, data, callbacks), onChanged)
+                OtpValidationState(message, data, callbacks), OtpValidationState.contentKey(data), onChanged)
             current = WeakReference(sheet)
             (activity as? LifecycleOwner)?.lifecycle?.addObserver(object : DefaultLifecycleObserver {
                 override fun onDestroy(owner: LifecycleOwner) { if (sheet.isShowing) sheet.dismiss() }

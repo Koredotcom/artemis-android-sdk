@@ -13,6 +13,7 @@ import com.artemis.uisdk.R
 import com.artemis.uisdk.artemisColor
 import com.google.android.material.button.MaterialButton
 import com.google.gson.JsonObject
+import android.os.SystemClock
 import java.lang.ref.WeakReference
 
 /**
@@ -72,9 +73,14 @@ internal class OtpValidationView(
         refresh()
         // Open once, by itself, for the newest message only: history and older sheets wait for a tap.
         if (!state.submitted && !state.autoOpened && callbacks.isLatestMessage(message)) {
-            state.autoOpened = true
             // Wait for the chat to draw and scroll to the new message, so the sheet does not open over a half-drawn list.
-            postDelayed({ if (isAttachedToWindow && !state.submitted) openSheet() }, AUTO_OPEN_DELAY_MS)
+            // Mark it opened only when it really opens: a card redrawn during the wait must still be able to open it,
+            // and once one card has opened it, no other copy opens it again.
+            postDelayed({
+                if (!isAttachedToWindow || state.submitted || state.autoOpened) return@postDelayed
+                state.autoOpened = true
+                openSheet()
+            }, AUTO_OPEN_DELAY_MS)
         }
     }
 
@@ -118,16 +124,46 @@ internal class OtpValidationState(
     private fun write(key: String, value: String) =
         callbacks.onTemplateDraft(message, null, SCOPE, data, read() + (key to value))
 
+    // The draft can miss after the chat redraws a message (history reload, list animation), because it is
+    // keyed to the exact payload. These registries keep "opened" and "sent" by message id, and "opened" also
+    // by content for a short time, so a redrawn card never opens the sheet a second time.
+    private val ids = listOfNotNull(message.messageId, message.serverMessageId)
+    private val content = contentKey(data)
+
     var submitted: Boolean
-        get() = read()["submitted"] == "1"
-        set(value) = write("submitted", if (value) "1" else "0")
+        get() = read()["submitted"] == "1" || ids.any { it in sentIds }
+        set(value) {
+            write("submitted", if (value) "1" else "0")
+            if (value) remember(sentIds, ids)
+        }
     var autoOpened: Boolean
-        get() = read()["opened"] == "1"
-        set(value) = write("opened", if (value) "1" else "0")
+        get() = read()["opened"] == "1" || ids.any { it in openedIds } ||
+            openedContent[content]?.let { SystemClock.elapsedRealtime() - it < CONTENT_WINDOW_MS } == true
+        set(value) {
+            write("opened", if (value) "1" else "0")
+            if (value) {
+                remember(openedIds, ids)
+                openedContent[content] = SystemClock.elapsedRealtime()
+                while (openedContent.size > 20) openedContent.remove(openedContent.keys.first())
+            }
+        }
     /** `SystemClock.elapsedRealtime()` when Resend is offered; null before the sheet first opens. */
     var resendAt: Long?
         get() = read()["resendAt"]?.toLongOrNull()
         set(value) = write("resendAt", value?.toString().orEmpty())
 
-    private companion object { const val SCOPE = "otp_validation" }
+    companion object {
+        private const val SCOPE = "otp_validation"
+        private const val CONTENT_WINDOW_MS = 15_000L
+        private val sentIds = linkedSetOf<String>()
+        private val openedIds = linkedSetOf<String>()
+        private val openedContent = linkedMapOf<String, Long>()
+        private fun remember(set: LinkedHashSet<String>, values: List<String>) {
+            set.addAll(values)
+            while (set.size > 100) set.remove(set.first())
+        }
+        /** The visible OTP fields: the same sheet whatever ids or extra keys a redrawn copy carries. */
+        fun contentKey(data: JsonObject) = listOf("title", "description", "mobileNumber", "resend_payload")
+            .joinToString("\u0000") { data.string(it).orEmpty() }
+    }
 }
