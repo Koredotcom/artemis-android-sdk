@@ -213,7 +213,7 @@ internal class DefaultRichTemplateRenderer(
                         topMargin = context.densityIndependentPixelsToPixels(8)
                     }
                 }
-                if (templateType in setOf("form", "feedback")) {
+                if (templateType in setOf("form", "feedback", "otp_validation")) {
                     background = cardBackground(context,
                         androidx.core.graphics.ColorUtils.blendARGB(context.artemisColor(theme, R.color.artemis_background), context.artemisColor(theme, R.color.artemis_surface), .08f),
                         16, context.artemisColor(theme, R.color.artemis_border))
@@ -291,6 +291,8 @@ internal class DefaultRichTemplateRenderer(
                         templateContainer,
                         templatePayload.asJsonObject
                     )
+
+                    "otp_validation" -> otpValidation(context, message, templateContainer, templatePayload)
 
                     "quick_replies" -> quickReplies(
                         context,
@@ -1240,6 +1242,13 @@ internal class DefaultRichTemplateRenderer(
             context.startActivity(Intent(Intent.ACTION_VIEW, resolved.toUri()))
         } catch (_: ActivityNotFoundException) {
         }
+    }
+
+    private fun otpValidation(context: Context, message: ChatMessage, parent: LinearLayout, data: JsonElement) {
+        val template = TemplateContracts.otpValidation(data)
+        if (template == null) { addText(context, parent, label(context, R.string.artemis_template_unavailable, "Otp validation")); return }
+        parent.addView(OtpValidationView(context, message, data.asJsonObject, template, theme,
+            handle?.presentation?.value?.strings ?: com.artemis.uisdk.ArtemisStrings(), callbacks))
     }
 
     private fun deepLink(context: Context, message: ChatMessage, parent: LinearLayout, data: JsonObject) {

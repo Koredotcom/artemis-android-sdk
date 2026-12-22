@@ -56,6 +56,10 @@ internal class ChatMessageAdapter(
 
         fun isTemplateLocked(message: ChatMessage, actionIdentifier: String, renderId: String?): Boolean = isLocked(message, actionIdentifier)
         /** A `deep_link` element with `navigation_type: internal` was tapped; the host app owns the route. */
+        /** Sends [text] as the user's reply (the `otp_validation` code). Returns false when it could not be sent. */
+        fun onSubmitText(message: ChatMessage, text: String): Boolean = false
+        /** True when [message] is the newest message in the chat. */
+        fun isLatestMessage(message: ChatMessage): Boolean = false
         fun onInternalDeepLink(message: ChatMessage, url: String, title: String) = Unit
         /** A validated link was tapped while host navigation is enabled. */
         fun onNavigationRequested(message: ChatMessage, url: String, title: String? = null, isInternal: Boolean = false) = Unit
@@ -280,7 +284,7 @@ internal class ChatMessageAdapter(
                     com.artemis.uisdk.R.string.artemis_survey_prompt
                 )
             } ?: message.text
-        val displayedMessageText = if (!isUserMessage && TemplateContracts.hasPreferredText(message)) "" else baseMessageText
+        val displayedMessageText = if (!isUserMessage && (TemplateContracts.hasPreferredText(message) || TemplateContracts.repeatsOtpDescription(message))) "" else baseMessageText
         val markdownText = !isUserMessage && features.markdown && message.metadata?.string("contentFormat") != "plain_text"
         val renderedMessageText = if (markdownText) {
             templates.parseMarkdown(context, displayedMessageText)

@@ -28,6 +28,81 @@ internal object TemplateContracts {
         return DeepLinkTemplate(value.string("text")?.trim()?.takeIf(String::isNotEmpty), value.string("lang"), elements)
     }
 
+    /** `richContent.otp_validation`: a one-time-code entry sheet. Key names match the web SDK and the runtime. */
+    data class OtpValidationTemplate(
+        val title: String,
+        val description: String,
+        val lang: String? = null,
+        val mobileNumber: String? = null,
+        val mobileDesc: String? = null,
+        val errorMessage: String? = null,
+        val countdownSeconds: Int = 0,
+        val countdownTitle: String? = null,
+        val resendTitle: String? = null,
+        val resendPayload: String? = null,
+        val sliderView: Boolean = false,
+    )
+
+    const val OTP_RESEND_ACTION_ID = "otp_resend"
+    const val OTP_MAX_CODE_LENGTH = 16
+    /** Seconds Resend stays disabled after a tap when the sheet has no countdown. */
+    const val OTP_RESEND_COOLDOWN_SECONDS = 30
+
+    /** Same limits as the web SDK and runtime, so anything Artemis can send is accepted and larger payloads are refused. */
+    fun otpValidation(value: com.google.gson.JsonElement?): OtpValidationTemplate? {
+        val data = value?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        var valid = true
+        fun text(key: String, max: Int, required: Boolean = false, source: JsonObject = data): String? {
+            val raw = source.get(key)
+            if (raw == null || raw.isJsonNull) { if (required) valid = false; return null }
+            val string = raw.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            if (string == null || string.length > max || "{{" in string || "}}" in string || (required && string.isBlank())) {
+                valid = false; return null
+            }
+            return string
+        }
+        val title = text("title", 256, true)
+        val description = text("description", 2048, true)
+        val lang = text("lang", 64)
+        val mobileNumber = text("mobileNumber", 64)
+        val mobileDesc = text("mobileDesc", 256)
+        val errorMessage = text("error_message", 1024)
+        val resendTitle = text("resend_title", 64)
+        val resendPayload = text("resend_payload", 256)
+        text("piiSuffix", 8)
+        if (!valid || title == null || description == null) return null
+        if ((data.get("resend_title") == null) != (data.get("resend_payload") == null)) return null
+        val slider = data.get("sliderView")
+        if (slider != null && !(slider.isJsonPrimitive && slider.asJsonPrimitive.isBoolean)) return null
+        var seconds = 0
+        var countdownTitle: String? = null
+        data.get("response_time")?.let { raw ->
+            val time = raw.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+            val amount = time.get("time")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble ?: return null
+            if (amount % 1.0 != 0.0 || amount < 1 || amount > 3600) return null
+            seconds = when (time.string("time_type")) { "sec" -> amount.toInt(); "min" -> amount.toInt() * 60; else -> return null }
+            countdownTitle = text("title", 256, source = time)?.trim()?.takeIf(String::isNotEmpty)
+            if (!valid) return null
+        }
+        return OtpValidationTemplate(
+            title, description, lang, mobileNumber?.takeIf(String::isNotBlank), mobileDesc?.takeIf(String::isNotBlank),
+            errorMessage?.takeIf(String::isNotBlank), seconds, countdownTitle, resendTitle, resendPayload,
+            slider?.asBoolean == true,
+        )
+    }
+
+    /** `m:ss` for the visible countdown. */
+    fun otpCountdown(seconds: Int): String {
+        val safe = seconds.coerceAtLeast(0)
+        return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+    }
+
+    /** The sheet shows its description, which is also the fallback text: do not draw it twice. */
+    fun repeatsOtpDescription(message: ChatMessage): Boolean {
+        val text = message.text.trim().takeIf(String::isNotEmpty) ?: return false
+        return otpValidation(message.richContent?.get("otp_validation"))?.description?.trim() == text
+    }
+
     private val blockedRouteSchemes = setOf("javascript", "data", "vbscript", "file")
     fun internalRoute(value: String?): String? {
         val route = value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 } ?: return null

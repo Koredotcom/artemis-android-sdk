@@ -5,6 +5,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatProtocolTest {
+    @Test fun otpValidationReadsTheRuntimePayload() {
+        val payload = JsonParser.parseString("""{"title":"Flow Authentication","description":"Enter the synthetic code.","resend_title":"Resend","resend_payload":"RESEND-ONLY-731"}""")
+        val template = TemplateContracts.otpValidation(payload)!!
+        assertEquals("Flow Authentication", template.title)
+        assertEquals("Resend", template.resendTitle)
+        assertEquals("RESEND-ONLY-731", template.resendPayload)
+        assertEquals(0, template.countdownSeconds)
+    }
+
+    @Test fun otpValidationReadsCountdownInMinutes() {
+        val payload = JsonParser.parseString("""{"title":"T","description":"D","response_time":{"time":2,"time_type":"min","title":"Resend in"}}""")
+        val template = TemplateContracts.otpValidation(payload)!!
+        assertEquals(120, template.countdownSeconds)
+        assertEquals("Resend in", template.countdownTitle)
+        assertEquals("2:00", TemplateContracts.otpCountdown(120))
+        assertEquals("0:09", TemplateContracts.otpCountdown(9))
+    }
+
+    @Test fun otpValidationRefusesInvalidPayloads() {
+        listOf(
+            """{"description":"D"}""",
+            """{"title":"T","description":"{{code}}"}""",
+            """{"title":"T","description":"D","resend_title":"Resend"}""",
+            """{"title":"T","description":"D","response_time":{"time":0,"time_type":"sec"}}""",
+            """{"title":"T","description":"D","response_time":{"time":5,"time_type":"hour"}}""",
+            """{"title":"T","description":"D","sliderView":"yes"}""",
+        ).forEach { assertNull(it, TemplateContracts.otpValidation(JsonParser.parseString(it))) }
+    }
+
+    @Test fun otpValidationHidesTextThatRepeatsTheDescription() {
+        val rich = JsonParser.parseString("""{"otp_validation":{"title":"T","description":"Enter the synthetic code."}}""").asJsonObject
+        assertTrue(TemplateContracts.repeatsOtpDescription(ChatMessage("m", role = MessageRole.ASSISTANT, text = "Enter the synthetic code.", richContent = rich)))
+        assertFalse(TemplateContracts.repeatsOtpDescription(ChatMessage("m", role = MessageRole.ASSISTANT, text = "Other", richContent = rich)))
+    }
+
     @Test fun deepLinkTemplateKeepsIndependentValidatedActions() {
         val payload = com.google.gson.JsonParser.parseString("""{"text":"Choose an action","lang":"en","elements":[{"title":"Funds Transfer","url":"https://app.example.com/transfers","navigation_type":"internal"},{"title":"Contact Support","url":"https://support.example.com","navigation_type":"external"},{"title":"Bad","url":"javascript:alert(1)","navigation_type":"external"},{"title":"Missing URL","navigation_type":"internal"}]}""").asJsonObject
         val template = TemplateContracts.deepLink(payload)
@@ -32,6 +67,28 @@ class ChatProtocolTest {
     private fun frame(raw: String) = ChatFrameParser.parse(raw)!!
     private fun transcript(redacted: Boolean = false) = ChatTranscript().apply {
         apply(frame("""{"type":"session_start","sessionId":"s","capabilities":{"liveUserInputRedaction":$redacted}}"""))
+    }
+    @Test fun maskedOneTimeCodeStaysMaskedAfterTheRenderFrame() {
+        val t = transcript(); t.acceptedUser("u", "123456", display = "••••••")
+        assertEquals("••••••", t.state.messages.last().text)
+        t.apply(frame("""{"type":"user_message_rendered","messageId":"u","content":"123456"}"""))
+        assertEquals("••••••", t.state.messages.last().text)
+    }
+
+    @Test fun maskedOneTimeCodeStaysMaskedWithLiveRedaction() {
+        val t = transcript(redacted = true); t.acceptedUser("u", "123456", display = "••••••")
+        t.apply(frame("""{"type":"user_message_rendered","messageId":"u","content":"123456"}"""))
+        assertEquals("••••••", t.state.messages.last().text)
+    }
+
+    @Test fun maskedOneTimeCodeStaysMaskedAfterHistoryReload() {
+        val t = transcript(); t.acceptedUser("u", "123456", display = "••••••")
+        t.mergeHistory(listOf(
+            ChatMessage("u", "u", MessageRole.USER, "123456", timestamp = 1),
+            ChatMessage("server-id", "server-id", MessageRole.USER, "123456", timestamp = 2),
+        ))
+        assertTrue(t.state.messages.filter { it.role == MessageRole.USER }.all { it.text == "••••••" })
+        assertFalse(t.state.messages.any { it.text.contains("123456") })
     }
     @Test fun legacyStreamingKeepsTextAndTimestamp() {
         val t = transcript(); t.acceptedUser("u", "hello")

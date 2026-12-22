@@ -126,7 +126,14 @@ class ArtemisChatViewModel internal constructor(
     }
 
     @JvmOverloads
-    fun sendText(text: String, metadata: JsonObject? = null, interactionContext: JsonObject? = null): Boolean {
+    fun sendText(text: String, metadata: JsonObject? = null, interactionContext: JsonObject? = null): Boolean =
+        sendText(text, metadata, interactionContext, display = null)
+
+    /** Sends a one-time code. The server gets the code; the chat shows one dot per character. */
+    internal fun sendSensitiveText(text: String): Boolean =
+        sendText(text, null, null, display = "•".repeat(text.trim().length))
+
+    private fun sendText(text: String, metadata: JsonObject?, interactionContext: JsonObject?, display: String?): Boolean {
         val value = text.trim()
         if (value.isEmpty() || value.codePointCount(0, value.length) > 10_000) return false
         val client = artemisSocketClient ?: return false
@@ -135,7 +142,7 @@ class ArtemisChatViewModel internal constructor(
         val previousActivityState = mutableChatUiState.value
         try {
             client.sendMessage(value, id, metadata, interactionContext)
-            transcript.acceptedUser(id, value, metadata)
+            transcript.acceptedUser(id, value, metadata, display)
             setState(transcript.state)
             artemisUiHandle.emit(ArtemisUiEvent.MessageChanged(id, "user"))
             transcript.state.messages.find { it.messageId == id }?.let { artemisUiHandle.emit(ArtemisUiEvent.Message(it)) }
@@ -635,6 +642,8 @@ class ArtemisChatViewModel internal constructor(
             if (renderIdentifier != null) {
                 artemisUiHandle.emit(ArtemisUiEvent.MessagesReplaced(mutableChatUiState.value.messages.toList()))
             }
+            // Resend can be asked for again after its countdown; the sheet enforces the wait.
+            if (actionIdentifier == TemplateContracts.OTP_RESEND_ACTION_ID) lockedActionKeys.remove(actionLockKey)
             if (actionIdentifier == "feedback") {
                 setState(mutableChatUiState.value.copy(errorMessage = null))
             } else {
@@ -780,7 +789,9 @@ class ArtemisChatViewModel internal constructor(
         val button = buttons.firstOrNull { it.isJsonObject && it.asJsonObject.string("id") == id }?.asJsonObject
         val listItem = templatePayloads(message, "list").flatMap { it.takeIf { value -> value.isJsonObject }?.asJsonObject?.array("items")?.toList().orEmpty() }
             .firstOrNull { it.isJsonObject && it.asJsonObject.string("id") == id }?.asJsonObject
-        return ((quickReply ?: button)?.string("label") ?: listItem?.string("title"))
+        val otpResend = if (id == TemplateContracts.OTP_RESEND_ACTION_ID)
+            TemplateContracts.otpValidation(templatePayloads(message, "otp_validation").firstOrNull())?.resendTitle else null
+        return ((quickReply ?: button)?.string("label") ?: listItem?.string("title") ?: otpResend)
             ?.replace(Regex("[\\u202A-\\u202E\\u2066-\\u2069]"), "")?.trim()?.take(500)?.takeIf(String::isNotBlank)
     }
 

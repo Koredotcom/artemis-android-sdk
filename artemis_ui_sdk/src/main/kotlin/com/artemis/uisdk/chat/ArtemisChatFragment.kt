@@ -214,6 +214,9 @@ class ArtemisChatFragment : Fragment() {
                         artemisChatViewModel.submitFeedback(serverMessageId, feedbackType, rating, feedbackText)
                     }
                 }
+                override fun onSubmitText(message: ChatMessage, text: String) = artemisChatViewModel.sendSensitiveText(text)
+                override fun isLatestMessage(message: ChatMessage) =
+                    artemisChatViewModel.state.value.messages.lastOrNull()?.messageId == message.messageId
                 override fun onInternalDeepLink(message: ChatMessage, url: String, title: String) = openInternalDeepLink(message, url, title)
                 override fun onNavigationRequested(message: ChatMessage, url: String, title: String?, isInternal: Boolean) =
                     openHostNavigation(message, url, title, isInternal)

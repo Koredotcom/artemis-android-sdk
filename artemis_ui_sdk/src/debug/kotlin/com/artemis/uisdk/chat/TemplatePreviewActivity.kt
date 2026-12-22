@@ -55,6 +55,10 @@ class TemplatePreviewActivity : AppCompatActivity() {
                 override fun onTemplateDraft(message: ChatMessage, renderId: String?, scope: String, signature: com.google.gson.JsonObject, values: Map<String, String>) {
                     fieldDrafts[TemplateContracts.draftKey(message, renderId, scope)] = signature.deepCopy() to values.toMap()
                 }
+                override fun onSubmitText(message: ChatMessage, text: String): Boolean {
+                    Toast.makeText(this@TemplatePreviewActivity, "Offline reply: $text", Toast.LENGTH_SHORT).show(); return true
+                }
+                override fun isLatestMessage(message: ChatMessage) = message.messageId == "otp-validation"
                 override fun onFeedback(message: ChatMessage, feedbackType: String, rating: Int, feedbackText: String?) {
                     Toast.makeText(this@TemplatePreviewActivity, "Preview rating: $rating", Toast.LENGTH_SHORT).show()
                 }
@@ -150,6 +154,8 @@ class TemplatePreviewActivity : AppCompatActivity() {
                 ChatMessage("left", role = MessageRole.SYSTEM, text = ContactCenterContracts.AGENT_TRANSFER_DISCONNECT_MESSAGE),
             )
         }
+        previewMessages += ChatMessage("otp-validation", "otp-validation", MessageRole.ASSISTANT, "Enter the synthetic code.",
+            richContent = JsonParser.parseString("""{"otp_validation":{"title":"Flow Authentication","description":"Enter the synthetic code.","mobileNumber":"+91 ••••••4321","error_message":"Invalid code, try again","response_time":{"time":30,"time_type":"sec","title":"Resend in"},"resend_title":"Resend","resend_payload":"RESEND-ONLY-731"}}""").asJsonObject)
         intent.getStringExtra("example")?.let { exampleId ->
             val focused = previewMessages.filter { it.messageId == exampleId }
             if (focused.isNotEmpty()) { previewMessages.clear(); previewMessages.addAll(focused) }
